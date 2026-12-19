@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Matches the dark app background colour in apps/web/src/index.css. -->
+    <color name="window_background">#FF09090B</color>
+</resources>

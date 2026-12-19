@@ -1,12 +1,12 @@
-const KEYCHAIN_SERVICE: &str = "com.lohzi.notes";
-const KEYCHAIN_ACCOUNT: &str = "NOTES_TOKEN";
-
 #[cfg(desktop)]
 mod keychain {
     use keyring::{Entry, Error};
 
+    const KEYCHAIN_SERVICE: &str = "com.lohzi.notes";
+    const KEYCHAIN_ACCOUNT: &str = "NOTES_TOKEN";
+
     fn entry() -> Result<Entry, String> {
-        Entry::new(super::KEYCHAIN_SERVICE, super::KEYCHAIN_ACCOUNT)
+        Entry::new(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)
             .map_err(|error| format!("system keychain error: {error}"))
     }
 

@@ -7,4 +7,7 @@
     <color name="teal_700">#FF018786</color>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
+    <!-- Matches the app background colour in apps/web/src/index.css so the system-bar bands
+         behind the edge-to-edge webview blend into the app background. -->
+    <color name="window_background">#FFF8FAFC</color>
 </resources>
