@@ -548,6 +548,27 @@ describe('App', () => {
     expect(container.querySelector('[data-testid="offline-banner"]')).toBeNull();
   });
 
+  it('clears a stale last error once the engine is live again', async () => {
+    const engine = await render();
+    await act(async () => {
+      engine.emit({ type: 'error', message: 'WebSocket connection error' });
+      engine.setStatus('connecting', { retryDelayMs: 2_000 });
+      await flush();
+    });
+    expect(container.querySelector('[data-testid="status-bar"]')?.textContent).toContain(
+      'Last error: WebSocket connection error',
+    );
+
+    await act(async () => {
+      engine.setStatus('live', { lastSyncedAt: Date.parse('2026-12-19T12:05:00.000Z') });
+      await flush();
+    });
+    expect(container.querySelector('[data-testid="status-text"]')?.textContent).toMatch(/^Live/);
+    expect(container.querySelector('[data-testid="status-bar"]')?.textContent).not.toContain(
+      'Last error',
+    );
+  });
+
   it('counts locally dirty notes while offline even when the engine pending count is stale', async () => {
     await store.applyRemote(
       makeNote({ content: '---\ntitle: Hello\n---\n# Hello\n\nBody text\n' }),

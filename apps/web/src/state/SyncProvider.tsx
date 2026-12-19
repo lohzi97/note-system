@@ -135,12 +135,17 @@ function ProviderEffects({
 
   useEffect(() => {
     const applyStatus = (): void => {
+      const status = engine ? engine.status : 'idle';
+      const previousStatus = notes.getState().sync.status;
       notes.getState().setSync({
-        status: engine ? engine.status : 'idle',
+        status,
         lastSyncedAt: engine ? engine.lastSyncedAt : undefined,
         retryDelayMs: engine ? engine.retryDelayMs : undefined,
         pendingCount: engine ? engine.pendingCount : 0,
       });
+      // A reconnect makes the "Last error: ..." from the outage stale; clear it on the
+      // transition to live so the status bar stops showing it forever.
+      if (status === 'live' && previousStatus !== 'live') notes.getState().setLastError(null);
       if (desktop) void setTrayStatus(syncTrayLabel(notes.getState().sync));
     };
 
