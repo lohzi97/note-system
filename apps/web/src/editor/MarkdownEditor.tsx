@@ -482,7 +482,14 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
 
     return (
       <div className={rootClassName}>
-        {!hideToolbar && <EditorToolbar view={view} active={active} disabled={readOnly} />}
+        {!hideToolbar && (
+          <EditorToolbar
+            view={view}
+            active={active}
+            disabled={readOnly}
+            uploadAsset={uploadAsset}
+          />
+        )}
         <div ref={containerRef} className="min-h-0 min-w-0 flex-1 overflow-hidden" />
       </div>
     );

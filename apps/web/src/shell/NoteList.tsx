@@ -28,7 +28,7 @@ export function NoteList() {
     <section
       data-testid="note-list"
       aria-label={trashed ? 'Trash' : 'Notes'}
-      className="flex w-64 shrink-0 flex-col border-r border-line bg-pane"
+      className="flex min-h-0 w-64 shrink-0 flex-col border-r border-line bg-pane max-md:h-40 max-md:w-full max-md:border-b max-md:border-r-0"
     >
       <div className="flex items-center justify-between border-b border-line-subtle px-3 py-2">
         <h2 className="text-xs font-semibold uppercase tracking-wide text-fg-muted">

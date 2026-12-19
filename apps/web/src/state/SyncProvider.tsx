@@ -76,6 +76,48 @@ export function useAppAssets(): AppAssetService {
   return useAppContext().assets;
 }
 
+/**
+ * Wires browser lifecycle events to the engine. `online`/`offline` drive the engine's reconnect
+ * state machine. Returning to the foreground also requests an immediate reconnect, because a
+ * mobile WebView can freeze or drop the socket while the app is in the background and resume
+ * without ever firing `online`. `visibilitychange` is the standard signal; `pageshow` and
+ * `focus` cover the Android WebView resume path (and bfcache restores) where the webview becomes
+ * visible again without a visibility change. Hiding the app flushes pending edits while the
+ * process is still guaranteed to be alive.
+ */
+export function wireEngineLifecycle(
+  engine: Pick<AppEngine, 'flush' | 'handleOnline' | 'handleOffline'>,
+): () => void {
+  const flush = (): void => {
+    void engine.flush();
+  };
+  const resume = (): void => {
+    if (document.visibilityState === 'hidden') return;
+    engine.handleOnline();
+    flush();
+  };
+  const onOnline = (): void => engine.handleOnline();
+  const onOffline = (): void => engine.handleOffline();
+  const onVisibility = (): void => {
+    if (document.visibilityState === 'hidden') flush();
+    else resume();
+  };
+  document.addEventListener('visibilitychange', onVisibility);
+  window.addEventListener('online', onOnline);
+  window.addEventListener('offline', onOffline);
+  window.addEventListener('pageshow', resume);
+  window.addEventListener('focus', resume);
+  window.addEventListener('beforeunload', flush);
+  return () => {
+    document.removeEventListener('visibilitychange', onVisibility);
+    window.removeEventListener('online', onOnline);
+    window.removeEventListener('offline', onOffline);
+    window.removeEventListener('pageshow', resume);
+    window.removeEventListener('focus', resume);
+    window.removeEventListener('beforeunload', flush);
+  };
+}
+
 function ProviderEffects({
   engine,
   notes,
@@ -154,34 +196,7 @@ function ProviderEffects({
 
   useEffect(() => {
     if (!engine) return;
-    const onOnline = () => {
-      engine.handleOnline();
-    };
-    const onOffline = () => {
-      engine.handleOffline();
-    };
-    window.addEventListener('online', onOnline);
-    window.addEventListener('offline', onOffline);
-    return () => {
-      window.removeEventListener('online', onOnline);
-      window.removeEventListener('offline', onOffline);
-    };
-  }, [engine]);
-
-  useEffect(() => {
-    if (!engine) return;
-    const flush = () => {
-      void engine.flush();
-    };
-    const onVisibility = () => {
-      if (document.visibilityState === 'hidden') flush();
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-    window.addEventListener('beforeunload', flush);
-    return () => {
-      document.removeEventListener('visibilitychange', onVisibility);
-      window.removeEventListener('beforeunload', flush);
-    };
+    return wireEngineLifecycle(engine);
   }, [engine]);
 
   useEffect(() => {

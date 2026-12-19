@@ -1,7 +1,8 @@
 import { syntaxTree } from '@codemirror/language';
 import type { EditorState } from '@codemirror/state';
 import type { Command, EditorView } from '@codemirror/view';
-import { memo } from 'react';
+import { memo, useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { handleDrop } from '../attachments';
 import {
   insertCodeBlock,
   insertLinkCommand,
@@ -89,6 +90,8 @@ export interface EditorToolbarProps {
   view: EditorView | null;
   active: EditorToolbarState;
   disabled?: boolean;
+  /** Uploads one picked file and returns its link target; enables the Attach control. */
+  uploadAsset?: ((file: File) => Promise<string | null>) | undefined;
 }
 
 interface ToolbarButtonProps {
@@ -154,10 +157,136 @@ function Separator() {
   return <span aria-hidden="true" className="mx-1 h-4 w-px shrink-0 bg-line" />;
 }
 
+const MENU_ITEM_CLASS =
+  'flex w-full items-center rounded px-2 py-1.5 text-left text-xs text-fg-secondary hover:bg-hover hover:text-fg';
+
+/**
+ * Touch-friendly image picker: one hidden input for the gallery (multiple images) and one with
+ * `capture` that opens the camera directly on Android/iOS. Picked files go through the same
+ * `handleDrop` path as paste and drag-drop, so uploads get the same placeholder and link syntax.
+ */
+function AttachControl({
+  view,
+  disabled,
+  uploadAsset,
+}: {
+  view: EditorView | null;
+  disabled: boolean;
+  uploadAsset: (file: File) => Promise<string | null>;
+}) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const galleryInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
+  const off = disabled || view === null;
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open]);
+
+  const acceptFiles = (event: ChangeEvent<HTMLInputElement>) => {
+    const input = event.currentTarget;
+    const files = input.files ? Array.from(input.files) : [];
+    // Clear the selection so picking the same photo again still fires `change`.
+    input.value = '';
+    setOpen(false);
+    if (files.length === 0 || view === null || disabled) return;
+    void handleDrop(view, files, uploadAsset);
+    view.focus();
+  };
+
+  const openPicker = (input: HTMLInputElement | null) => {
+    setOpen(false);
+    if (off) return;
+    input?.click();
+  };
+
+  return (
+    <div ref={rootRef} className="relative inline-flex">
+      <button
+        type="button"
+        disabled={off}
+        aria-label="Attach image"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title="Attach image"
+        onClick={() => setOpen((value) => !value)}
+        className={`${BUTTON_CLASS} ${IDLE_CLASS} gap-1`}
+      >
+        <span aria-hidden="true">📎</span>
+        <span aria-hidden="true" className="max-sm:hidden">
+          Attach
+        </span>
+      </button>
+      {open && (
+        <div
+          role="menu"
+          aria-label="Attach"
+          className="absolute left-0 top-full z-20 mt-1 w-44 rounded-lg border border-line bg-raised p-1 shadow-lg"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="attach-choose"
+            className={MENU_ITEM_CLASS}
+            onClick={() => openPicker(galleryInputRef.current)}
+          >
+            Choose images
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="attach-camera"
+            className={MENU_ITEM_CLASS}
+            onClick={() => openPicker(cameraInputRef.current)}
+          >
+            Take photo
+          </button>
+        </div>
+      )}
+      <input
+        ref={galleryInputRef}
+        type="file"
+        accept="image/*"
+        multiple
+        tabIndex={-1}
+        aria-hidden="true"
+        data-testid="attach-gallery-input"
+        className="hidden"
+        onChange={acceptFiles}
+      />
+      <input
+        ref={cameraInputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        tabIndex={-1}
+        aria-hidden="true"
+        data-testid="attach-camera-input"
+        className="hidden"
+        onChange={acceptFiles}
+      />
+    </div>
+  );
+}
+
 export const EditorToolbar = memo(function EditorToolbar({
   view,
   active,
   disabled = false,
+  uploadAsset,
 }: EditorToolbarProps) {
   const off = disabled || view === null;
   return (
@@ -320,6 +449,12 @@ export const EditorToolbar = memo(function EditorToolbar({
         hint="Mermaid diagram"
         pressed={undefined}
       />
+      {uploadAsset && (
+        <>
+          <Separator />
+          <AttachControl view={view} disabled={off} uploadAsset={uploadAsset} />
+        </>
+      )}
     </div>
   );
 });

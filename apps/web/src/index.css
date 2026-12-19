@@ -215,3 +215,32 @@ body {
 ::selection {
   background-color: var(--selection);
 }
+
+/* Safe areas: on phones the webview draws under the status bar, cutout and gesture bar
+   (edge-to-edge), so the app root keeps clear of the top/side insets and the status bar
+   background extends over the bottom inset. `viewport-fit=cover` in index.html enables
+   the `env()` values; they are 0 on desktop. */
+[data-testid='app'] {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+[data-testid='app'][data-view='setup'] {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+[data-testid='status-bar'] {
+  padding-bottom: calc(0.25rem + env(safe-area-inset-bottom, 0px));
+}
+
+/* Below the `md` breakpoint the shell stacks: the compact sidebar sits on top, the note
+   list becomes a short scrollable strip and the workspace takes the remaining height.
+   This keeps the app free of horizontal overflow at 360px wide. */
+@media (max-width: 767px) {
+  [data-testid='app'][data-view='notes'] > div.flex,
+  [data-testid='app'][data-view='trash'] > div.flex,
+  [data-testid='app'][data-view='settings'] > div.flex {
+    flex-direction: column;
+  }
+}

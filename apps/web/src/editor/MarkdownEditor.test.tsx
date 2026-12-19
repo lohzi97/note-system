@@ -410,6 +410,36 @@ describe('MarkdownEditor', () => {
     expect(view.state.doc.toString()).toContain('plain');
   });
 
+  it('attaches images picked from the toolbar through uploadAsset', async () => {
+    const uploadAsset = vi.fn(async () => 'attachments/2026/12/photo.png');
+    await act(async () => {
+      root.render(<MarkdownEditor value="intro" onChange={() => {}} uploadAsset={uploadAsset} />);
+    });
+    const view = getView(container);
+    act(() => {
+      view.dispatch({ selection: { anchor: 5 } });
+    });
+    const attach = container.querySelector<HTMLButtonElement>('button[aria-label="Attach image"]');
+    if (!attach) throw new Error('Attach button not found');
+    await act(async () => {
+      attach.click();
+    });
+    const gallery = container.querySelector<HTMLInputElement>(
+      'input[data-testid="attach-gallery-input"]',
+    );
+    if (!gallery) throw new Error('Gallery input not found');
+    const file = new File([new Uint8Array([1, 2, 3])], 'photo.png', { type: 'image/png' });
+    await act(async () => {
+      Object.defineProperty(gallery, 'files', { configurable: true, value: [file] });
+      gallery.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(uploadAsset).toHaveBeenCalledTimes(1);
+    expect(uploadAsset).toHaveBeenCalledWith(file);
+    expect(view.state.doc.toString()).toBe('intro\n![photo](attachments/2026/12/photo.png)');
+  });
+
   it('reports scroll fractions and accepts programmatic scrolling through the handle', async () => {
     const onScrollFraction = vi.fn();
     const handle = createRef<MarkdownEditorHandle>();
