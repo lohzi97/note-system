@@ -1,0 +1,26 @@
+@import 'tailwindcss';
+
+html,
+body,
+#root {
+  height: 100%;
+  /* The app owns scrolling through its panes; keep document-level overflow (for example
+     mermaid's tooltip element appended to <body>) from adding a page scrollbar. */
+  overflow: hidden;
+}
+
+body {
+  margin: 0;
+  background-color: #f8fafc;
+  color: #0f172a;
+  font-family:
+    ui-sans-serif,
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    'Helvetica Neue',
+    Arial,
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
