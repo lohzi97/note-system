@@ -188,6 +188,44 @@ describe('MarkdownEditor', () => {
     expect(container.querySelector('.cm-editor')).not.toBeNull();
   });
 
+  it('turns off OS spellcheck/autocorrect/autocapitalize and labels the content', async () => {
+    await act(async () => {
+      root.render(<MarkdownEditor value="text" onChange={() => {}} hideToolbar />);
+    });
+    const view = getView(container);
+    expect(view.contentDOM.getAttribute('spellcheck')).toBe('false');
+    expect(view.contentDOM.getAttribute('autocorrect')).toBe('off');
+    expect(view.contentDOM.getAttribute('autocapitalize')).toBe('off');
+    expect(view.contentDOM.getAttribute('enterkeyhint')).toBe('enter');
+    expect(view.contentDOM.getAttribute('aria-label')).toBe('Markdown editor');
+  });
+
+  it('only focuses the editor on mount when autoFocus is set', async () => {
+    await act(async () => {
+      root.render(<MarkdownEditor value="text" onChange={() => {}} hideToolbar />);
+    });
+    const view = getView(container);
+    expect(document.activeElement).not.toBe(view.contentDOM);
+    expect(view.hasFocus).toBe(false);
+
+    await act(async () => {
+      root.render(<MarkdownEditor value="text" onChange={() => {}} hideToolbar autoFocus />);
+    });
+    // autoFocus is applied when the view is created for a document, not on later prop changes.
+    await act(async () => {
+      root.render(
+        <MarkdownEditor
+          value="text"
+          onChange={() => {}}
+          hideToolbar
+          autoFocus
+          documentKey="fresh"
+        />,
+      );
+    });
+    expect(getView(container).hasFocus).toBe(true);
+  });
+
   it('wraps the selection in bold with Mod-B and unwraps it on a second press', async () => {
     const onChange = vi.fn();
     await act(async () => {

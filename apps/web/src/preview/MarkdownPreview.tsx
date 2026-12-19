@@ -228,6 +228,10 @@ export const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreview
     useLayoutEffect(() => {
       const container = containerRef.current;
       if (!container) return;
+      for (const image of container.querySelectorAll<HTMLImageElement>('img')) {
+        if (!image.hasAttribute('loading')) image.setAttribute('loading', 'lazy');
+        if (!image.hasAttribute('decoding')) image.setAttribute('decoding', 'async');
+      }
       patchRenderedLinks(container, {
         basePath,
         resolveAsset,

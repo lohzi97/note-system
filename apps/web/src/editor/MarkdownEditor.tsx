@@ -26,6 +26,7 @@ import {
 import { tags } from '@lezer/highlight';
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { attachFileHandlers, uploadsExtension } from '../attachments';
+import { onKeyboardViewportChange } from '../state/use-keyboard-viewport';
 import { useThemeStore, type ResolvedTheme } from '../theme';
 import {
   indentList,
@@ -65,6 +66,10 @@ export interface MarkdownEditorProps {
   className?: string;
   hideToolbar?: boolean;
   onScrollFraction?: (fraction: number) => void;
+  /** Receives the live EditorView (or null when it is destroyed) for external toolbars. */
+  onViewChange?: (view: EditorView | null) => void;
+  /** Receives the toolbar toggle state for external (mobile) toolbars. */
+  onToolbarStateChange?: (state: EditorToolbarState) => void;
 }
 
 const MONO_FONT =
@@ -290,6 +295,8 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
       className,
       hideToolbar = false,
       onScrollFraction,
+      onViewChange,
+      onToolbarStateChange,
     },
     ref,
   ) {
@@ -299,6 +306,8 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
     const onSaveRef = useRef(onSave);
     const uploadAssetRef = useRef(uploadAsset);
     const onScrollFractionRef = useRef(onScrollFraction);
+    const onViewChangeRef = useRef(onViewChange);
+    const onToolbarStateChangeRef = useRef(onToolbarStateChange);
     const applyingExternalRef = useRef(false);
     const valueRef = useRef(value);
     const readOnlyRef = useRef(readOnly);
@@ -315,6 +324,8 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
     onSaveRef.current = onSave;
     uploadAssetRef.current = uploadAsset;
     onScrollFractionRef.current = onScrollFraction;
+    onViewChangeRef.current = onViewChange;
+    onToolbarStateChangeRef.current = onToolbarStateChange;
     valueRef.current = value;
     readOnlyRef.current = readOnly;
     placeholderRef.current = placeholder;
@@ -325,6 +336,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
       if (sameToolbarState(activeRef.current, next)) return;
       activeRef.current = next;
       setActive(next);
+      onToolbarStateChangeRef.current?.(next);
     };
 
     useImperativeHandle(
@@ -404,17 +416,24 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
             }),
             EditorView.contentAttributes.of({
               'aria-label': 'Markdown editor',
-              spellcheck: 'true',
+              // Markdown is source text: OS autocorrect/capitalisation would mangle syntax.
+              spellcheck: 'false',
+              autocorrect: 'off',
+              autocapitalize: 'off',
+              enterkeyhint: 'enter',
             }),
+            EditorView.scrollMargins.of(() => ({ top: 8, bottom: 96 })),
             themeCompartment.of(editorThemeExtensions(resolvedThemeRef.current)),
           ],
         }),
       });
       viewRef.current = view;
       setView(view);
+      onViewChangeRef.current?.(view);
       const initialActive = computeToolbarState(view.state);
       activeRef.current = initialActive;
       setActive(initialActive);
+      onToolbarStateChangeRef.current?.(initialActive);
       if (autoFocusRef.current) view.focus();
 
       const detachFiles = attachFileHandlers(view, () => uploadAssetRef.current);
@@ -429,9 +448,22 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
         scroller.removeEventListener('scroll', handleScroll);
         view.destroy();
         if (viewRef.current === view) viewRef.current = null;
+        onViewChangeRef.current?.(null);
         setView(null);
       };
     }, [documentKey]);
+
+    // When the soft keyboard opens (or the visual viewport resizes), keep the caret clear of
+    // the dock/keyboard. `scrollMargins` (bottom 96 px) supplies the clearance.
+    useEffect(() => {
+      return onKeyboardViewportChange(({ open }) => {
+        const view = viewRef.current;
+        if (!view || !open || !view.hasFocus) return;
+        view.dispatch({
+          effects: EditorView.scrollIntoView(view.state.selection.main.head, { y: 'nearest' }),
+        });
+      });
+    }, []);
 
     useEffect(() => {
       const view = viewRef.current;

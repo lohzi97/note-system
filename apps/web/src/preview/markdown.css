@@ -87,8 +87,10 @@
   text-underline-offset: 2px;
 }
 
-.markdown-body a:hover {
-  color: var(--prose-link-hover);
+@media (hover: hover) {
+  .markdown-body a:hover {
+    color: var(--prose-link-hover);
+  }
 }
 
 .markdown-body ul,
@@ -260,4 +262,37 @@
   margin: 1.8em 0;
   border: none;
   background: var(--border);
+}
+
+/* Phone prose: 16/26 body, 16 px padding, 26/21/18 headings. */
+@media (max-width: 767px) {
+  .markdown-preview {
+    overscroll-behavior: contain;
+  }
+
+  .markdown-body {
+    padding: 16px 16px 40px;
+    font-size: 16px;
+    line-height: 26px;
+  }
+
+  .markdown-body h1 {
+    font-size: 26px;
+    line-height: 32px;
+  }
+
+  .markdown-body h2 {
+    font-size: 21px;
+    line-height: 28px;
+  }
+
+  .markdown-body h3 {
+    font-size: 18px;
+    line-height: 26px;
+  }
+
+  .markdown-body .mermaid-error,
+  .markdown-body pre.markdown-error {
+    font-size: 13px;
+  }
 }

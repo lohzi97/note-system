@@ -17,6 +17,7 @@ import { applyCloseToTray, setTrayStatus, syncTrayLabel } from '../tauri/desktop
 import { isTauri } from '../tauri/is-tauri';
 import { startMirror } from '../tauri/mirror';
 import { getToken } from '../tauri/token-store';
+import { useKeyboardViewport } from './use-keyboard-viewport';
 
 /** Structural interface of the sync engine used by the UI (the fake in tests matches it). */
 export interface AppEngine {
@@ -132,6 +133,7 @@ function ProviderEffects({
   const mirrorDir = useSettingsStore((state) => state.mirrorDir);
   const closeToTray = useSettingsStore((state) => state.closeToTray === true);
   const desktop = isTauri();
+  useKeyboardViewport();
 
   useEffect(() => {
     const applyStatus = (): void => {
