@@ -24,20 +24,20 @@ export function SetupCard({ onOpenSettings }: SetupCardProps) {
   };
 
   return (
-    <div className="flex h-full items-center justify-center bg-slate-50 p-6">
+    <div className="flex h-full items-center justify-center bg-app p-6">
       <form
         data-testid="setup-card"
         onSubmit={handleSubmit}
-        className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-sm"
+        className="w-full max-w-md rounded-xl border border-line bg-pane p-6 shadow-sm"
       >
-        <h1 className="text-lg font-semibold text-slate-900">Connect to your server</h1>
-        <p className="mt-1 text-sm text-slate-500">
+        <h1 className="text-lg font-semibold text-fg">Connect to your server</h1>
+        <p className="mt-1 text-sm text-fg-muted">
           Enter the server address and the <code>NOTES_TOKEN</code> from your notes server. Notes
           you create stay on this device until the server is reachable.
         </p>
 
         <label className="mt-5 block">
-          <span className="text-sm font-medium text-slate-700">Server URL</span>
+          <span className="text-sm font-medium text-fg-secondary">Server URL</span>
           <input
             type="url"
             data-testid="setup-server-url"
@@ -45,12 +45,12 @@ export function SetupCard({ onOpenSettings }: SetupCardProps) {
             onChange={(event) => setServerUrl(event.target.value)}
             spellCheck={false}
             autoComplete="off"
-            className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+            className="mt-1 w-full rounded-md border border-line-strong px-3 py-2 text-sm text-fg focus:border-accent focus:outline-none"
           />
         </label>
 
         <label className="mt-4 block">
-          <span className="text-sm font-medium text-slate-700">Token</span>
+          <span className="text-sm font-medium text-fg-secondary">Token</span>
           <input
             type="password"
             data-testid="setup-token"
@@ -60,12 +60,12 @@ export function SetupCard({ onOpenSettings }: SetupCardProps) {
             spellCheck={false}
             autoComplete="off"
             autoFocus
-            className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+            className="mt-1 w-full rounded-md border border-line-strong px-3 py-2 font-mono text-sm text-fg focus:border-accent focus:outline-none"
           />
         </label>
 
         {error && (
-          <p role="alert" data-testid="setup-error" className="mt-3 text-sm text-red-600">
+          <p role="alert" data-testid="setup-error" className="mt-3 text-sm text-danger">
             {error}
           </p>
         )}
@@ -74,7 +74,7 @@ export function SetupCard({ onOpenSettings }: SetupCardProps) {
           <button
             type="submit"
             data-testid="setup-connect"
-            className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500"
+            className="rounded-md bg-accent-solid px-4 py-2 text-sm font-medium text-accent-fg hover:bg-accent-solid-hover"
           >
             Connect
           </button>
@@ -83,7 +83,7 @@ export function SetupCard({ onOpenSettings }: SetupCardProps) {
               type="button"
               data-testid="setup-advanced"
               onClick={onOpenSettings}
-              className="text-sm text-slate-500 underline-offset-2 hover:underline"
+              className="text-sm text-fg-muted underline-offset-2 hover:underline"
             >
               Advanced settings
             </button>

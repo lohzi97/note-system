@@ -105,7 +105,23 @@ describe('renderMarkdownAsync', () => {
   it('highlights fenced code blocks with shiki', async () => {
     const html = await renderMarkdownAsync('```ts\nconst x: number = 1;\n```\n');
     expect(html).toContain('class="shiki');
+    expect(html).toContain('github-light');
     expect(html).toContain('<span style="color:');
+  }, 30_000);
+
+  it('highlights with the github-dark shiki theme when asked', async () => {
+    const source = '```ts\nconst x: number = 1;\n```\n';
+    const [light, dark] = await Promise.all([
+      renderMarkdownAsync(source, { theme: 'light' }),
+      renderMarkdownAsync(source, { theme: 'dark' }),
+    ]);
+    expect(light).toContain('class="shiki github-light"');
+    expect(dark).toContain('class="shiki github-dark"');
+    expect(dark).toContain('background-color:#24292e');
+    expect(dark).not.toBe(light);
+
+    // The same theme is served from the memoised renderer.
+    expect(await renderMarkdownAsync(source, { theme: 'dark' })).toBe(dark);
   }, 30_000);
 
   it('falls back to plain code for languages the highlighter does not load', async () => {

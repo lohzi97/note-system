@@ -103,9 +103,9 @@ interface ToolbarButtonProps {
 }
 
 const BUTTON_CLASS =
-  'inline-flex h-8 min-w-8 items-center justify-center rounded px-1.5 text-[13px] leading-none transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-500 disabled:opacity-40';
-const IDLE_CLASS = 'text-slate-600 hover:bg-slate-200 hover:text-slate-900';
-const PRESSED_CLASS = 'bg-sky-100 text-sky-800 hover:bg-sky-200';
+  'inline-flex h-8 min-w-8 items-center justify-center rounded px-1.5 text-[13px] leading-none transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-40';
+const IDLE_CLASS = 'text-fg-secondary hover:bg-hover hover:text-fg';
+const PRESSED_CLASS = 'bg-accent-soft text-accent-text hover:bg-accent-soft-hover';
 
 function ToolbarButton({
   view,
@@ -151,7 +151,7 @@ function ToolbarButton({
 }
 
 function Separator() {
-  return <span aria-hidden="true" className="mx-1 h-4 w-px shrink-0 bg-slate-200" />;
+  return <span aria-hidden="true" className="mx-1 h-4 w-px shrink-0 bg-line" />;
 }
 
 export const EditorToolbar = memo(function EditorToolbar({
@@ -164,7 +164,7 @@ export const EditorToolbar = memo(function EditorToolbar({
     <div
       role="toolbar"
       aria-label="Formatting"
-      className="flex shrink-0 flex-wrap items-center gap-0.5 border-b border-slate-200 bg-slate-50 px-1.5"
+      className="flex shrink-0 flex-wrap items-center gap-0.5 border-b border-line bg-subtle px-1.5"
     >
       <ToolbarButton
         view={view}

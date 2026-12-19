@@ -12,7 +12,7 @@ export function OfflineBanner() {
     <div
       data-testid="offline-banner"
       role="status"
-      className="shrink-0 border-b border-amber-200 bg-amber-50 px-4 py-1.5 text-center text-xs text-amber-800"
+      className="shrink-0 border-b border-warning-border bg-warning-bg px-4 py-1.5 text-center text-xs text-warning-text"
     >
       You are offline. Edits are saved on this device and will sync when the connection returns.
     </div>
@@ -61,7 +61,7 @@ export function ConflictBanners() {
           data-testid="conflict-banner"
           data-conflict-path={banner.path}
           role="status"
-          className="flex flex-wrap items-center gap-2 border-b border-orange-200 bg-orange-50 px-4 py-1.5 text-xs text-orange-900"
+          className="flex flex-wrap items-center gap-2 border-b border-conflict-border bg-conflict-bg px-4 py-1.5 text-xs text-conflict-text"
         >
           <span className="min-w-0 flex-1 truncate">
             Conflict copy created: <span className="font-medium">{banner.path}</span>
@@ -70,7 +70,7 @@ export function ConflictBanners() {
             type="button"
             data-testid="conflict-open"
             onClick={() => void openCopy(banner.conflictId, banner.path)}
-            className="rounded border border-orange-300 bg-white px-2 py-0.5 font-medium text-orange-800 hover:bg-orange-100"
+            className="rounded border border-conflict-border bg-raised px-2 py-0.5 font-medium text-conflict-text hover:bg-conflict-hover"
           >
             Open
           </button>
@@ -79,7 +79,7 @@ export function ConflictBanners() {
             data-testid="conflict-dismiss"
             aria-label="Dismiss conflict notice"
             onClick={() => notes.getState().dismissConflict(banner.key)}
-            className="rounded px-1.5 py-0.5 text-orange-700 hover:bg-orange-100"
+            className="rounded px-1.5 py-0.5 text-conflict-accent hover:bg-conflict-hover"
           >
             Dismiss
           </button>

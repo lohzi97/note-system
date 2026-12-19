@@ -52,11 +52,11 @@ export function SettingsView({ onClose }: SettingsViewProps) {
     <section
       data-testid="settings-view"
       aria-label="Settings"
-      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-white"
+      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-pane"
     >
       <div className="mx-auto w-full max-w-xl px-6 py-8">
         <div className="flex items-center justify-between gap-3">
-          <h2 className="text-xl font-semibold text-slate-900">Settings</h2>
+          <h2 className="text-xl font-semibold text-fg">Settings</h2>
           {onClose && (
             <button
               type="button"
@@ -65,21 +65,21 @@ export function SettingsView({ onClose }: SettingsViewProps) {
                 if (dirty) handleSave();
                 onClose();
               }}
-              className="rounded-md border border-slate-200 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50"
+              className="rounded-md border border-line px-3 py-1.5 text-sm text-fg-secondary hover:bg-hover"
             >
               Back to notes
             </button>
           )}
         </div>
 
-        <p className="mt-2 text-sm text-slate-500">
+        <p className="mt-2 text-sm text-fg-muted">
           Notes live on your own server. The token is the <code>NOTES_TOKEN</code> value configured
           on the server; everything under <code>/api</code> and the sync socket uses it.
         </p>
 
         <div className="mt-6 space-y-4">
           <label className="block">
-            <span className="text-sm font-medium text-slate-700">Server URL</span>
+            <span className="text-sm font-medium text-fg-secondary">Server URL</span>
             <input
               type="url"
               data-testid="settings-server-url"
@@ -88,15 +88,15 @@ export function SettingsView({ onClose }: SettingsViewProps) {
               placeholder="https://notes.example.com"
               spellCheck={false}
               autoComplete="off"
-              className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+              className="mt-1 w-full rounded-md border border-line-strong px-3 py-2 text-sm text-fg focus:border-accent focus:outline-none"
             />
-            <span className="mt-1 block text-xs text-slate-400">
+            <span className="mt-1 block text-xs text-fg-faint">
               With or without <code>https://</code>; a trailing slash is fine.
             </span>
           </label>
 
           <label className="block">
-            <span className="text-sm font-medium text-slate-700">Token</span>
+            <span className="text-sm font-medium text-fg-secondary">Token</span>
             <input
               type="password"
               data-testid="settings-token"
@@ -105,7 +105,7 @@ export function SettingsView({ onClose }: SettingsViewProps) {
               placeholder="NOTES_TOKEN"
               spellCheck={false}
               autoComplete="off"
-              className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+              className="mt-1 w-full rounded-md border border-line-strong px-3 py-2 font-mono text-sm text-fg focus:border-accent focus:outline-none"
             />
           </label>
 
@@ -115,7 +115,7 @@ export function SettingsView({ onClose }: SettingsViewProps) {
               data-testid="settings-test"
               onClick={() => void handleTest()}
               disabled={testing}
-              className="rounded-md border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              className="rounded-md border border-line-strong px-3 py-1.5 text-sm font-medium text-fg-secondary hover:bg-hover disabled:opacity-50"
             >
               {testing ? 'Testing…' : 'Test connection'}
             </button>
@@ -124,11 +124,11 @@ export function SettingsView({ onClose }: SettingsViewProps) {
               data-testid="settings-save"
               onClick={handleSave}
               disabled={!dirty}
-              className="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+              className="rounded-md bg-accent-solid px-3 py-1.5 text-sm font-medium text-accent-fg hover:bg-accent-solid-hover disabled:opacity-50"
             >
               Save
             </button>
-            <span className="text-sm text-slate-500" data-testid="settings-status" role="status">
+            <span className="text-sm text-fg-muted" data-testid="settings-status" role="status">
               {saved && !result ? 'Saved.' : ''}
               {result?.ok
                 ? `Connected · server v${result.version}`
@@ -143,10 +143,10 @@ export function SettingsView({ onClose }: SettingsViewProps) {
           <section
             data-testid="settings-desktop"
             aria-label="Desktop"
-            className="mt-8 border-t border-slate-200 pt-6"
+            className="mt-8 border-t border-line pt-6"
           >
-            <h3 className="text-base font-semibold text-slate-900">Desktop</h3>
-            <p className="mt-2 text-sm text-slate-600" data-testid="settings-token-storage">
+            <h3 className="text-base font-semibold text-fg">Desktop</h3>
+            <p className="mt-2 text-sm text-fg-secondary" data-testid="settings-token-storage">
               {tokenBackend === 'keychain'
                 ? 'Stored in system keychain'
                 : `Stored in browser storage (keychain unavailable: ${keychainReason ?? 'unknown reason'})`}
@@ -157,17 +157,19 @@ export function SettingsView({ onClose }: SettingsViewProps) {
                 data-testid="settings-mirror-enabled"
                 checked={mirrorEnabled}
                 onChange={(event) => setMirror({ enabled: event.target.checked })}
-                className="mt-0.5 h-4 w-4 rounded border-slate-300"
+                className="mt-0.5 h-4 w-4 rounded border-line-strong"
               />
               <span>
-                <span className="text-sm font-medium text-slate-700">Mirror notes to a folder</span>
+                <span className="text-sm font-medium text-fg-secondary">
+                  Mirror notes to a folder
+                </span>
                 <span
                   data-testid="settings-mirror-dir"
-                  className="mt-1 block break-all font-mono text-xs text-slate-500"
+                  className="mt-1 block break-all font-mono text-xs text-fg-muted"
                 >
                   {mirrorDir !== '' ? mirrorDir : 'Resolving default folder…'}
                 </span>
-                <span className="mt-1 block text-xs text-slate-400">
+                <span className="mt-1 block text-xs text-fg-faint">
                   Files appear as plain markdown; edits there are not synced back.
                 </span>
               </span>

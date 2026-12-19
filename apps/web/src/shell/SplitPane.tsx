@@ -169,9 +169,9 @@ export function SplitPane({ mode, editor, preview }: SplitPaneProps) {
           onPointerCancel={handleDividerPointerEnd}
           onDoubleClick={resetRatio}
           onKeyDown={handleDividerKeyDown}
-          className={`relative shrink-0 touch-none outline-none transition-colors focus-visible:bg-indigo-500 ${
+          className={`relative shrink-0 touch-none outline-none transition-colors focus-visible:bg-accent ${
             isNarrow ? 'h-2 w-full cursor-row-resize' : 'h-full w-2 cursor-col-resize'
-          } ${dragging ? 'bg-indigo-500' : 'bg-slate-200 hover:bg-indigo-300'}`}
+          } ${dragging ? 'bg-accent' : 'bg-line hover:bg-accent-muted'}`}
         />
       )}
       {showPreview && (

@@ -6,7 +6,12 @@ import { createHighlighter, type BundledLanguage, type Highlighter } from 'shiki
 
 export { isRelativeTarget, resolveRelativeLink } from './links';
 
-const SHIKI_THEME = 'github-light';
+export type MarkdownTheme = 'light' | 'dark';
+
+const SHIKI_THEMES: Record<MarkdownTheme, 'github-light' | 'github-dark'> = {
+  light: 'github-light',
+  dark: 'github-dark',
+};
 
 const SHIKI_LANGUAGES: BundledLanguage[] = [
   'bash',
@@ -230,7 +235,7 @@ let highlighterPromise: Promise<Highlighter> | undefined;
 
 function getHighlighter(): Promise<Highlighter> {
   highlighterPromise ??= createHighlighter({
-    themes: [SHIKI_THEME],
+    themes: [SHIKI_THEMES.light, SHIKI_THEMES.dark],
     langs: SHIKI_LANGUAGES,
   }).catch((error: unknown) => {
     highlighterPromise = undefined;
@@ -239,25 +244,34 @@ function getHighlighter(): Promise<Highlighter> {
   return highlighterPromise;
 }
 
-let highlightedRendererPromise: Promise<MarkdownIt> | undefined;
+const highlightedRenderers: Partial<Record<MarkdownTheme, Promise<MarkdownIt>>> = {};
 
-function getHighlightedRenderer(): Promise<MarkdownIt> {
-  highlightedRendererPromise ??= getHighlighter()
+function getHighlightedRenderer(theme: MarkdownTheme): Promise<MarkdownIt> {
+  const existing = highlightedRenderers[theme];
+  if (existing) return existing;
+  const renderer = getHighlighter()
     .then((highlighter) => {
       const loaded = new Set(highlighter.getLoadedLanguages());
       return createRenderer((code, lang) => {
         if (!loaded.has(lang)) return '';
-        return highlighter.codeToHtml(code, { lang: lang as BundledLanguage, theme: SHIKI_THEME });
+        return highlighter.codeToHtml(code, {
+          lang: lang as BundledLanguage,
+          theme: SHIKI_THEMES[theme],
+        });
       });
     })
     .catch((error: unknown) => {
-      highlightedRendererPromise = undefined;
+      delete highlightedRenderers[theme];
       throw error;
     });
-  return highlightedRendererPromise;
+  highlightedRenderers[theme] = renderer;
+  return renderer;
 }
 
-export async function renderMarkdownAsync(md: string): Promise<string> {
-  const renderer = await getHighlightedRenderer();
+export async function renderMarkdownAsync(
+  md: string,
+  options?: { theme?: MarkdownTheme },
+): Promise<string> {
+  const renderer = await getHighlightedRenderer(options?.theme ?? 'light');
   return renderer.render(md);
 }

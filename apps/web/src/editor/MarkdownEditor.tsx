@@ -26,6 +26,7 @@ import {
 import { tags } from '@lezer/highlight';
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { attachFileHandlers, uploadsExtension } from '../attachments';
+import { useThemeStore, type ResolvedTheme } from '../theme';
 import {
   indentList,
   insertLinkCommand,
@@ -71,6 +72,7 @@ const MONO_FONT =
 
 const readOnlyCompartment = new Compartment();
 const placeholderCompartment = new Compartment();
+const themeCompartment = new Compartment();
 
 function readOnlyExtensions(readOnly: boolean): Extension {
   return [EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly)];
@@ -82,7 +84,7 @@ function scrollFraction(element: HTMLElement): number {
   return Math.min(1, Math.max(0, element.scrollTop / max));
 }
 
-const markdownHighlightStyle = HighlightStyle.define([
+const markdownHighlightStyleLight = HighlightStyle.define([
   { tag: tags.heading1, fontWeight: '700', fontSize: '1.5em' },
   { tag: tags.heading2, fontWeight: '700', fontSize: '1.28em' },
   { tag: tags.heading3, fontWeight: '600', fontSize: '1.14em' },
@@ -99,7 +101,24 @@ const markdownHighlightStyle = HighlightStyle.define([
   { tag: tags.comment, color: '#6b7280', fontStyle: 'italic' },
 ]);
 
-const editorTheme = EditorView.theme({
+const markdownHighlightStyleDark = HighlightStyle.define([
+  { tag: tags.heading1, fontWeight: '700', fontSize: '1.5em' },
+  { tag: tags.heading2, fontWeight: '700', fontSize: '1.28em' },
+  { tag: tags.heading3, fontWeight: '600', fontSize: '1.14em' },
+  { tag: [tags.heading4, tags.heading5, tags.heading6], fontWeight: '600' },
+  { tag: tags.strong, fontWeight: '700' },
+  { tag: tags.emphasis, fontStyle: 'italic' },
+  { tag: tags.strikethrough, textDecoration: 'line-through' },
+  { tag: tags.link, color: '#93c5fd' },
+  { tag: tags.url, color: '#93c5fd', textDecoration: 'underline' },
+  { tag: tags.monospace, color: '#fca5a5', fontFamily: MONO_FONT },
+  { tag: tags.quote, color: '#a1a1aa' },
+  { tag: [tags.processingInstruction, tags.contentSeparator, tags.meta], color: '#71717a' },
+  { tag: tags.labelName, color: '#5eead4' },
+  { tag: tags.comment, color: '#a1a1aa', fontStyle: 'italic' },
+]);
+
+const editorThemeLight = EditorView.theme({
   '&': {
     height: '100%',
     color: '#1f2937',
@@ -130,6 +149,52 @@ const editorTheme = EditorView.theme({
     color: '#0f172a',
   },
 });
+
+const editorThemeDark = EditorView.theme(
+  {
+    '&': {
+      height: '100%',
+      color: '#e4e4e7',
+      backgroundColor: '#18181b',
+    },
+    '&.cm-focused': { outline: 'none' },
+    '.cm-scroller': {
+      fontFamily: MONO_FONT,
+      lineHeight: '1.6',
+      overflow: 'auto',
+    },
+    '.cm-content': {
+      padding: '18px 22px',
+      maxWidth: 'none',
+      caretColor: '#f4f4f5',
+    },
+    '.cm-line': { padding: '0 2px' },
+    '.cm-activeLine': { backgroundColor: 'rgba(255, 255, 255, 0.045)' },
+    '.cm-cursor, .cm-dropCursor': { borderLeftColor: '#f4f4f5', borderLeftWidth: '2px' },
+    '.cm-selectionBackground': { backgroundColor: 'rgba(129, 140, 248, 0.3)' },
+    '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': {
+      backgroundColor: 'rgba(129, 140, 248, 0.45)',
+    },
+    '.cm-placeholder': { color: '#8b8b94' },
+    '.cm-tooltip': { border: '1px solid #3f3f46', backgroundColor: '#27272a' },
+    '.cm-tooltip-autocomplete > ul > li[aria-selected]': {
+      backgroundColor: '#312e81',
+      color: '#f4f4f5',
+    },
+  },
+  { dark: true },
+);
+
+/** Theme + syntax highlighting for one resolved theme, swapped in via `themeCompartment`. */
+function editorThemeExtensions(theme: ResolvedTheme): Extension {
+  return theme === 'dark'
+    ? [editorThemeDark, syntaxHighlighting(markdownHighlightStyleDark)]
+    : [
+        editorThemeLight,
+        syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+        syntaxHighlighting(markdownHighlightStyleLight),
+      ];
+}
 
 interface MarkdownSnippet {
   label: string;
@@ -239,6 +304,8 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
     const readOnlyRef = useRef(readOnly);
     const placeholderRef = useRef(placeholder);
     const autoFocusRef = useRef(autoFocus);
+    const resolvedTheme = useThemeStore((state) => state.resolvedTheme);
+    const resolvedThemeRef = useRef(resolvedTheme);
     const activeRef = useRef<EditorToolbarState>(EMPTY_TOOLBAR_STATE);
     const applyActiveRef = useRef<(state: EditorState) => void>(() => {});
     const [view, setView] = useState<EditorView | null>(null);
@@ -252,6 +319,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
     readOnlyRef.current = readOnly;
     placeholderRef.current = placeholder;
     autoFocusRef.current = autoFocus;
+    resolvedThemeRef.current = resolvedTheme;
     applyActiveRef.current = (state) => {
       const next = computeToolbarState(state);
       if (sameToolbarState(activeRef.current, next)) return;
@@ -322,8 +390,6 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
               ...historyKeymap,
               ...searchKeymap,
             ]),
-            syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
-            syntaxHighlighting(markdownHighlightStyle),
             readOnlyCompartment.of(readOnlyExtensions(readOnlyRef.current)),
             placeholderCompartment.of(
               placeholderRef.current ? placeholderExtension(placeholderRef.current) : [],
@@ -340,7 +406,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
               'aria-label': 'Markdown editor',
               spellcheck: 'true',
             }),
-            editorTheme,
+            themeCompartment.of(editorThemeExtensions(resolvedThemeRef.current)),
           ],
         }),
       });
@@ -401,6 +467,14 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
         ),
       });
     }, [placeholder]);
+
+    useEffect(() => {
+      const view = viewRef.current;
+      if (!view) return;
+      view.dispatch({
+        effects: themeCompartment.reconfigure(editorThemeExtensions(resolvedTheme)),
+      });
+    }, [resolvedTheme]);
 
     const rootClassName = `markdown-editor flex h-full min-h-0 w-full min-w-0 flex-col${
       className ? ` ${className}` : ''

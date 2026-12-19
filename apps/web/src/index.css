@@ -1,5 +1,192 @@
 @import 'tailwindcss';
 
+/* Theme switching is driven by the resolved `data-theme` attribute on <html> (set before
+   first paint by the inline script in index.html and kept in sync by the theme store), so
+   `dark:` utilities must key off the attribute rather than the OS media query. */
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+
+/* Semantic palette tokens exposed as Tailwind colours. `inline` keeps the generated
+   utilities pointing at the CSS variables, so they follow the active theme. */
+@theme inline {
+  --color-app: var(--bg-app);
+  --color-sidebar: var(--bg-sidebar);
+  --color-pane: var(--bg-pane);
+  --color-raised: var(--bg-raised);
+  --color-hover: var(--bg-hover);
+  --color-subtle: var(--bg-subtle);
+  --color-control: var(--bg-control);
+  --color-active: var(--bg-active);
+
+  --color-fg: var(--text-primary);
+  --color-fg-secondary: var(--text-secondary);
+  --color-fg-muted: var(--text-muted);
+  --color-fg-faint: var(--text-faint);
+
+  --color-line: var(--border);
+  --color-line-subtle: var(--border-subtle);
+  --color-line-strong: var(--border-strong);
+
+  --color-accent: var(--accent);
+  --color-accent-solid: var(--accent-solid);
+  --color-accent-solid-hover: var(--accent-solid-hover);
+  --color-accent-fg: var(--accent-foreground);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-soft-hover: var(--accent-soft-hover);
+  --color-accent-text: var(--accent-text);
+  --color-accent-muted: var(--accent-muted);
+
+  --color-live: var(--status-live);
+  --color-syncing: var(--status-syncing);
+  --color-offline: var(--status-offline);
+  --color-error: var(--status-error);
+
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-warning-bg: var(--warning-bg);
+  --color-warning-border: var(--warning-border);
+  --color-warning-text: var(--warning-text);
+  --color-conflict-bg: var(--conflict-bg);
+  --color-conflict-border: var(--conflict-border);
+  --color-conflict-text: var(--conflict-text);
+  --color-conflict-accent: var(--conflict-accent);
+  --color-conflict-hover: var(--conflict-hover);
+}
+
+:root,
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  --bg-app: #f8fafc;
+  --bg-sidebar: #f8fafc;
+  --bg-pane: #ffffff;
+  --bg-raised: #ffffff;
+  --bg-hover: #f1f5f9;
+  --bg-subtle: #f8fafc;
+  --bg-control: #f1f5f9;
+  --bg-active: #eef2ff;
+
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --text-faint: #94a3b8;
+
+  --border: #e2e8f0;
+  --border-subtle: #f1f5f9;
+  --border-strong: #cbd5e1;
+
+  --accent: #6366f1;
+  --accent-solid: #4f46e5;
+  --accent-solid-hover: #4338ca;
+  --accent-foreground: #ffffff;
+  --accent-soft: #eef2ff;
+  --accent-soft-hover: #e0e7ff;
+  --accent-text: #4338ca;
+  --accent-muted: #a5b4fc;
+
+  --status-live: #10b981;
+  --status-syncing: #f59e0b;
+  --status-offline: #94a3b8;
+  --status-error: #ef4444;
+
+  --danger: #b91c1c;
+  --danger-soft: #fef2f2;
+  --danger-border: #fecaca;
+  --warning-bg: #fffbeb;
+  --warning-border: #fde68a;
+  --warning-text: #92400e;
+  --conflict-bg: #fff7ed;
+  --conflict-border: #fed7aa;
+  --conflict-text: #9a3412;
+  --conflict-accent: #c2410c;
+  --conflict-hover: #ffedd5;
+
+  --selection: #bfdbfe;
+  --scrollbar-thumb: #cbd5e1;
+  --scrollbar-thumb-hover: #94a3b8;
+
+  --prose-text: #1f2937;
+  --prose-heading: #0f172a;
+  --prose-muted: #4b5563;
+  --prose-link: #2563eb;
+  --prose-link-hover: #1e40af;
+  --prose-quote-bg: #f8fafc;
+  --prose-quote-border: #cbd5e1;
+  --prose-th-bg: #f8fafc;
+  --prose-zebra: #f9fafb;
+  --prose-del: #6b7280;
+  --code-bg: #f3f4f6;
+  --pre-bg: #ffffff;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  --bg-app: #09090b;
+  --bg-sidebar: #0f0f11;
+  --bg-pane: #18181b;
+  --bg-raised: #1f1f23;
+  --bg-hover: #27272a;
+  --bg-subtle: #111114;
+  --bg-control: #27272a;
+  --bg-active: #1e1b4b;
+
+  --text-primary: #f4f4f5;
+  --text-secondary: #d4d4d8;
+  --text-muted: #a1a1aa;
+  --text-faint: #8b8b94;
+
+  --border: #27272a;
+  --border-subtle: #1f1f23;
+  --border-strong: #3f3f46;
+
+  --accent: #818cf8;
+  --accent-solid: #818cf8;
+  --accent-solid-hover: #a5b4fc;
+  --accent-foreground: #09090b;
+  --accent-soft: #1e1b4b;
+  --accent-soft-hover: #312e81;
+  --accent-text: #c7d2fe;
+  --accent-muted: #4f46e5;
+
+  --status-live: #34d399;
+  --status-syncing: #fbbf24;
+  --status-offline: #71717a;
+  --status-error: #f87171;
+
+  --danger: #f87171;
+  --danger-soft: #2a1215;
+  --danger-border: #7f1d1d;
+  --warning-bg: #2a2008;
+  --warning-border: #854d0e;
+  --warning-text: #fde68a;
+  --conflict-bg: #2b1608;
+  --conflict-border: #9a3412;
+  --conflict-text: #fed7aa;
+  --conflict-accent: #fdba74;
+  --conflict-hover: #431407;
+
+  --selection: rgba(129, 140, 248, 0.35);
+  --scrollbar-thumb: #3f3f46;
+  --scrollbar-thumb-hover: #52525b;
+
+  --prose-text: #d4d4d8;
+  --prose-heading: #f4f4f5;
+  --prose-muted: #a1a1aa;
+  --prose-link: #93c5fd;
+  --prose-link-hover: #bfdbfe;
+  --prose-quote-bg: #111114;
+  --prose-quote-border: #3f3f46;
+  --prose-th-bg: #1f1f23;
+  --prose-zebra: #1c1c20;
+  --prose-del: #a1a1aa;
+  --code-bg: #27272a;
+  --pre-bg: #111114;
+}
+
+:root {
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
 html,
 body,
 #root {
@@ -11,8 +198,8 @@ body,
 
 body {
   margin: 0;
-  background-color: #f8fafc;
-  color: #0f172a;
+  background-color: var(--bg-app);
+  color: var(--text-primary);
   font-family:
     ui-sans-serif,
     system-ui,
@@ -23,4 +210,8 @@ body {
     Arial,
     sans-serif;
   -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background-color: var(--selection);
 }

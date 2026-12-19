@@ -1,6 +1,7 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { buildFolderTree, useNotesStore, useNotesStoreApi, type FolderNode } from '../notes';
 import { useAppContext } from '../state';
+import { ThemeToggle } from '../theme';
 import { useNoteActions } from './use-note-actions';
 
 function FolderRow({ node, depth }: { node: FolderNode; depth: number }) {
@@ -21,8 +22,8 @@ function FolderRow({ node, depth }: { node: FolderNode; depth: number }) {
           data-testid="folder-toggle"
           disabled={!hasChildren}
           onClick={() => notes.getState().toggleFolder(node.path)}
-          className={`flex h-6 w-5 shrink-0 items-center justify-center rounded text-[10px] text-slate-400 ${
-            hasChildren ? 'hover:bg-slate-100 hover:text-slate-700' : 'invisible'
+          className={`flex h-6 w-5 shrink-0 items-center justify-center rounded text-[10px] text-fg-faint ${
+            hasChildren ? 'hover:bg-hover hover:text-fg-secondary' : 'invisible'
           }`}
         >
           {collapsed ? '▸' : '▾'}
@@ -39,13 +40,11 @@ function FolderRow({ node, depth }: { node: FolderNode; depth: number }) {
             state.setView('notes');
           }}
           className={`flex min-w-0 flex-1 items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-sm ${
-            active
-              ? 'bg-indigo-50 font-medium text-indigo-700'
-              : 'text-slate-600 hover:bg-slate-100'
+            active ? 'bg-active font-medium text-accent-text' : 'text-fg-secondary hover:bg-hover'
           }`}
         >
           <span className="truncate">{node.name}</span>
-          <span className="shrink-0 text-xs tabular-nums text-slate-400">{node.count}</span>
+          <span className="shrink-0 text-xs tabular-nums text-fg-faint">{node.count}</span>
         </button>
       </div>
       {!collapsed &&
@@ -87,10 +86,10 @@ export function Sidebar() {
   return (
     <aside
       data-testid="sidebar"
-      className="flex w-60 shrink-0 flex-col border-r border-slate-200 bg-slate-50"
+      className="flex w-60 shrink-0 flex-col border-r border-line bg-sidebar"
     >
       <div className="flex items-center justify-between px-3 pb-2 pt-3">
-        <h1 className="text-base font-semibold tracking-tight text-slate-900">Notes</h1>
+        <h1 className="text-base font-semibold tracking-tight text-fg">Notes</h1>
       </div>
 
       <div className="px-3">
@@ -104,7 +103,7 @@ export function Sidebar() {
             notes.getState().setSearchQuery(event.target.value);
             notes.getState().setView('notes');
           }}
-          className="w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-400 focus:outline-none"
+          className="w-full rounded-md border border-line bg-raised px-2.5 py-1.5 text-sm text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none"
         />
       </div>
 
@@ -114,7 +113,7 @@ export function Sidebar() {
           data-testid="new-note-button"
           disabled={!engine}
           onClick={() => void createNote()}
-          className="flex-1 rounded-md bg-indigo-600 px-2 py-1.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+          className="flex-1 rounded-md bg-accent-solid px-2 py-1.5 text-xs font-medium text-accent-fg hover:bg-accent-solid-hover disabled:opacity-50"
         >
           + New note
         </button>
@@ -123,7 +122,7 @@ export function Sidebar() {
           data-testid="new-folder-button"
           disabled={!engine}
           onClick={() => setFolderFormOpen((open) => !open)}
-          className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+          className="rounded-md border border-line-strong bg-raised px-2 py-1.5 text-xs font-medium text-fg-secondary hover:bg-hover disabled:opacity-50"
         >
           + New folder
         </button>
@@ -139,14 +138,14 @@ export function Sidebar() {
             value={folderName}
             autoFocus
             onChange={(event) => setFolderName(event.target.value)}
-            className="w-full rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-900 focus:border-indigo-400 focus:outline-none"
+            className="w-full rounded-md border border-line bg-raised px-2 py-1 text-xs text-fg focus:border-accent focus:outline-none"
           />
           <div className="mt-1 flex gap-1">
             <button
               type="submit"
               data-testid="new-folder-create"
               disabled={!engine || folderName.trim() === ''}
-              className="rounded bg-indigo-600 px-2 py-1 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+              className="rounded bg-accent-solid px-2 py-1 text-xs font-medium text-accent-fg hover:bg-accent-solid-hover disabled:opacity-50"
             >
               Create
             </button>
@@ -156,7 +155,7 @@ export function Sidebar() {
                 setFolderFormOpen(false);
                 setFolderName('');
               }}
-              className="rounded px-2 py-1 text-xs text-slate-500 hover:bg-slate-100"
+              className="rounded px-2 py-1 text-xs text-fg-muted hover:bg-hover"
             >
               Cancel
             </button>
@@ -177,12 +176,12 @@ export function Sidebar() {
           }}
           className={`flex w-full items-center justify-between rounded-md px-2 py-1 text-left text-sm ${
             view === 'notes' && currentFolder === '' && searchQuery === ''
-              ? 'bg-indigo-50 font-medium text-indigo-700'
-              : 'text-slate-600 hover:bg-slate-100'
+              ? 'bg-active font-medium text-accent-text'
+              : 'text-fg-secondary hover:bg-hover'
           }`}
         >
           <span>All notes</span>
-          <span className="text-xs tabular-nums text-slate-400">{activeCount}</span>
+          <span className="text-xs tabular-nums text-fg-faint">{activeCount}</span>
         </button>
 
         <div className="mt-1 space-y-0.5" data-testid="folder-tree">
@@ -198,29 +197,30 @@ export function Sidebar() {
           onClick={() => notes.getState().setView('trash')}
           className={`mt-2 flex w-full items-center justify-between rounded-md px-2 py-1 text-left text-sm ${
             view === 'trash'
-              ? 'bg-indigo-50 font-medium text-indigo-700'
-              : 'text-slate-600 hover:bg-slate-100'
+              ? 'bg-active font-medium text-accent-text'
+              : 'text-fg-secondary hover:bg-hover'
           }`}
         >
           <span>Trash</span>
-          <span className="text-xs tabular-nums text-slate-400">{trashCount}</span>
+          <span className="text-xs tabular-nums text-fg-faint">{trashCount}</span>
         </button>
       </nav>
 
-      <div className="border-t border-slate-200 px-2 py-2">
+      <div className="flex items-center justify-between gap-1 border-t border-line px-2 py-2">
         <button
           type="button"
           data-testid="nav-settings"
           aria-pressed={view === 'settings'}
           onClick={() => notes.getState().setView('settings')}
-          className={`flex w-full items-center rounded-md px-2 py-1 text-left text-sm ${
+          className={`flex min-w-0 flex-1 items-center rounded-md px-2 py-1 text-left text-sm ${
             view === 'settings'
-              ? 'bg-indigo-50 font-medium text-indigo-700'
-              : 'text-slate-600 hover:bg-slate-100'
+              ? 'bg-active font-medium text-accent-text'
+              : 'text-fg-secondary hover:bg-hover'
           }`}
         >
           Settings
         </button>
+        <ThemeToggle />
       </div>
     </aside>
   );

@@ -3,7 +3,27 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
     <title>Notes</title>
+    <script>
+      // Resolve the theme before first paint so the app never flashes the wrong palette.
+      // Keep the key and resolution rules in sync with src/theme/theme-store.ts.
+      (function () {
+        try {
+          var preference = window.localStorage.getItem('notes.theme');
+          var dark =
+            preference === 'dark' ||
+            (preference !== 'light' &&
+              typeof window.matchMedia === 'function' &&
+              window.matchMedia('(prefers-color-scheme: dark)').matches);
+          var theme = dark ? 'dark' : 'light';
+          document.documentElement.setAttribute('data-theme', theme);
+          document.documentElement.style.colorScheme = theme;
+        } catch (error) {
+          document.documentElement.setAttribute('data-theme', 'light');
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

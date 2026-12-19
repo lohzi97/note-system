@@ -33,7 +33,7 @@ function ViewModeToggle() {
     <div
       role="group"
       aria-label="View mode"
-      className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5"
+      className="inline-flex rounded-lg border border-line bg-control p-0.5"
     >
       {MODES.map((option) => {
         const active = option.id === viewMode;
@@ -45,7 +45,7 @@ function ViewModeToggle() {
             aria-pressed={active}
             onClick={() => notes.getState().setViewMode(option.id)}
             className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-              active ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-900'
+              active ? 'bg-raised text-fg shadow-sm' : 'text-fg-muted hover:text-fg'
             }`}
           >
             {option.label}
@@ -214,7 +214,7 @@ export function NoteWorkspace() {
     return (
       <section
         data-testid="empty-note"
-        className="flex min-h-0 min-w-0 flex-1 items-center justify-center bg-white p-8 text-center text-sm text-slate-500"
+        className="flex min-h-0 min-w-0 flex-1 items-center justify-center bg-pane p-8 text-center text-sm text-fg-muted"
       >
         Select a note or create one with “+ New note”.
       </section>
@@ -235,12 +235,12 @@ export function NoteWorkspace() {
     <section
       data-testid="note-workspace"
       data-note-id={selectedNote.id}
-      className="flex min-h-0 min-w-0 flex-1 flex-col bg-white"
+      className="flex min-h-0 min-w-0 flex-1 flex-col bg-pane"
     >
-      <header className="flex shrink-0 flex-wrap items-start gap-x-3 gap-y-2 border-b border-slate-200 px-4 py-2">
+      <header className="flex shrink-0 flex-wrap items-start gap-x-3 gap-y-2 border-b border-line px-4 py-2">
         <div className="flex min-w-0 flex-1 flex-col">
           {trashed ? (
-            <h2 className="truncate text-lg font-semibold text-slate-900" data-testid="note-title">
+            <h2 className="truncate text-lg font-semibold text-fg" data-testid="note-title">
               {selectedNote.title}
             </h2>
           ) : (
@@ -262,13 +262,13 @@ export function NoteWorkspace() {
                   setRenameError(null);
                 }
               }}
-              className="w-full max-w-md truncate rounded border border-transparent px-1 py-0.5 text-lg font-semibold text-slate-900 hover:border-slate-200 focus:border-indigo-400 focus:outline-none disabled:opacity-70"
+              className="w-full max-w-md truncate rounded border border-transparent px-1 py-0.5 text-lg font-semibold text-fg hover:border-line focus:border-accent focus:outline-none disabled:opacity-70"
             />
           )}
           <nav
             aria-label="Breadcrumb"
             data-testid="breadcrumb"
-            className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1 px-1 text-xs text-slate-400"
+            className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1 px-1 text-xs text-fg-faint"
           >
             {crumbs.map((crumb) => (
               <span key={crumb.path} className="flex items-center gap-1">
@@ -279,19 +279,19 @@ export function NoteWorkspace() {
                     state.setSearchQuery('');
                     state.setCurrentFolder(crumb.path);
                   }}
-                  className="truncate hover:text-slate-700 hover:underline"
+                  className="truncate hover:text-fg-secondary hover:underline"
                 >
                   {crumb.label}
                 </button>
                 <span aria-hidden="true">/</span>
               </span>
             ))}
-            <span className="truncate text-slate-500" data-testid="breadcrumb-current">
+            <span className="truncate text-fg-muted" data-testid="breadcrumb-current">
               {currentStem}
             </span>
           </nav>
           {renameError && (
-            <p role="alert" data-testid="rename-error" className="mt-1 px-1 text-xs text-red-600">
+            <p role="alert" data-testid="rename-error" className="mt-1 px-1 text-xs text-danger">
               {renameError}
             </p>
           )}
@@ -303,7 +303,7 @@ export function NoteWorkspace() {
               data-testid="restore-note"
               disabled={!engine}
               onClick={() => void restoreNote(selectedNote.id)}
-              className="rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+              className="rounded-md bg-accent-solid px-3 py-1.5 text-xs font-medium text-accent-fg hover:bg-accent-solid-hover disabled:opacity-50"
             >
               Restore
             </button>
@@ -315,7 +315,7 @@ export function NoteWorkspace() {
                 data-testid="delete-note"
                 disabled={!engine}
                 onClick={() => void deleteNote(selectedNote.id)}
-                className="rounded-md border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-red-50 hover:text-red-700 disabled:opacity-50"
+                className="rounded-md border border-line-strong px-2.5 py-1 text-xs font-medium text-fg-secondary hover:bg-danger-soft hover:text-danger disabled:opacity-50"
               >
                 Delete
               </button>
@@ -326,10 +326,10 @@ export function NoteWorkspace() {
 
       {trashed ? (
         <div className="flex min-h-0 flex-1 flex-col" data-testid="trash-preview">
-          <div className="shrink-0 border-b border-slate-100 bg-slate-50 px-4 py-1.5 text-xs text-slate-500">
+          <div className="shrink-0 border-b border-line-subtle bg-subtle px-4 py-1.5 text-xs text-fg-muted">
             This note is in Trash. Restore it to edit again.
           </div>
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-white">{preview}</div>
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-pane">{preview}</div>
         </div>
       ) : (
         <SplitPane
@@ -338,7 +338,7 @@ export function NoteWorkspace() {
             <section
               aria-label="Editor"
               data-testid="editor-pane"
-              className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-white"
+              className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-pane"
             >
               <MarkdownEditor
                 value={parsed.body}
@@ -356,7 +356,7 @@ export function NoteWorkspace() {
             <section
               aria-label="Preview"
               data-testid="preview-pane"
-              className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-white"
+              className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-pane"
             >
               {preview}
             </section>

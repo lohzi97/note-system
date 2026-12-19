@@ -1,17 +1,12 @@
-/* Prose styles for rendered notes. Scoped under .markdown-body; light theme only. */
+/* Prose styles for rendered notes. Scoped under .markdown-body; colours come from the
+   theme tokens in index.css so the preview follows the app's light/dark theme. */
 
 .markdown-body {
-  --md-text: #1f2937;
-  --md-muted: #4b5563;
-  --md-heading: #0f172a;
-  --md-border: #e5e7eb;
-  --md-accent: #2563eb;
-  --md-code-bg: #f3f4f6;
   --md-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
   max-width: 860px;
   margin: 0 auto;
   padding: 24px 28px 56px;
-  color: var(--md-text);
+  color: var(--prose-text);
   font-family:
     ui-sans-serif,
     system-ui,
@@ -41,7 +36,7 @@
 .markdown-body h5,
 .markdown-body h6 {
   margin: 1.6em 0 0.6em;
-  color: var(--md-heading);
+  color: var(--prose-heading);
   font-weight: 700;
   line-height: 1.25;
   letter-spacing: -0.01em;
@@ -49,13 +44,13 @@
 
 .markdown-body h1 {
   padding-bottom: 0.3em;
-  border-bottom: 1px solid var(--md-border);
+  border-bottom: 1px solid var(--border);
   font-size: 2em;
 }
 
 .markdown-body h2 {
   padding-bottom: 0.25em;
-  border-bottom: 1px solid var(--md-border);
+  border-bottom: 1px solid var(--border);
   font-size: 1.5em;
 }
 
@@ -69,7 +64,7 @@
 
 .markdown-body h5,
 .markdown-body h6 {
-  color: var(--md-muted);
+  color: var(--prose-muted);
   font-size: 0.95em;
 }
 
@@ -78,22 +73,22 @@
 }
 
 .markdown-body strong {
-  color: var(--md-heading);
+  color: var(--prose-heading);
   font-weight: 700;
 }
 
 .markdown-body del {
-  color: #6b7280;
+  color: var(--prose-del);
 }
 
 .markdown-body a {
-  color: var(--md-accent);
+  color: var(--prose-link);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
 
 .markdown-body a:hover {
-  color: #1e40af;
+  color: var(--prose-link-hover);
 }
 
 .markdown-body ul,
@@ -129,17 +124,17 @@
 .markdown-body .task-list-item-checkbox {
   margin: 0 0.45em 0.15em -1.5em;
   vertical-align: middle;
-  accent-color: var(--md-accent);
+  accent-color: var(--accent);
   cursor: default;
 }
 
 .markdown-body blockquote {
   margin: 1em 0;
   padding: 0.25em 1em;
-  border-left: 3px solid #cbd5e1;
+  border-left: 3px solid var(--prose-quote-border);
   border-radius: 0 4px 4px 0;
-  background: #f8fafc;
-  color: var(--md-muted);
+  background: var(--prose-quote-bg);
+  color: var(--prose-muted);
 }
 
 .markdown-body blockquote > :first-child {
@@ -163,24 +158,24 @@
 .markdown-body th,
 .markdown-body td {
   padding: 7px 12px;
-  border: 1px solid var(--md-border);
+  border: 1px solid var(--border);
   text-align: left;
   vertical-align: top;
 }
 
 .markdown-body th {
-  background: #f8fafc;
+  background: var(--prose-th-bg);
   font-weight: 600;
 }
 
 .markdown-body tbody tr:nth-child(even) {
-  background: #f9fafb;
+  background: var(--prose-zebra);
 }
 
 .markdown-body code {
   padding: 0.15em 0.38em;
   border-radius: 4px;
-  background: var(--md-code-bg);
+  background: var(--code-bg);
   font-family: var(--md-mono);
   font-size: 0.88em;
 }
@@ -189,19 +184,15 @@
   margin: 1.1em 0;
   padding: 14px 16px;
   overflow-x: auto;
-  border: 1px solid var(--md-border);
+  border: 1px solid var(--border);
   border-radius: 8px;
-  background: #ffffff;
+  background: var(--pre-bg);
   font-family: var(--md-mono);
   font-size: 13px;
   line-height: 1.55;
 }
 
-/* Shiki (github-light) writes its own #fff background inline; keep the frame consistent. */
-.markdown-body pre.shiki {
-  background-color: #ffffff;
-}
-
+/* Shiki writes its theme's background and foreground inline (github-light / github-dark). */
 .markdown-body pre code {
   display: block;
   padding: 0;
@@ -233,10 +224,10 @@
   margin: 0;
   padding: 10px 12px;
   width: 100%;
-  border: 1px solid #fecaca;
+  border: 1px solid var(--danger-border);
   border-radius: 6px;
-  background: #fef2f2;
-  color: #b91c1c;
+  background: var(--danger-soft);
+  color: var(--danger);
   font-size: 12.5px;
   white-space: pre-wrap;
 }
@@ -268,5 +259,5 @@
   height: 1px;
   margin: 1.8em 0;
   border: none;
-  background: var(--md-border);
+  background: var(--border);
 }

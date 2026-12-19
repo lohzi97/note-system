@@ -17,29 +17,29 @@ export function StatusBar() {
 
   if (!engine) {
     label = 'Not connected';
-    dot = 'bg-slate-400';
+    dot = 'bg-offline';
   } else if (sync.status === 'live') {
     label =
       sync.lastSyncedAt !== undefined ? `Live · synced ${formatClock(sync.lastSyncedAt)}` : 'Live';
-    dot = 'bg-emerald-500';
+    dot = 'bg-live';
   } else if (sync.status === 'syncing') {
     label = 'Syncing…';
-    dot = 'bg-amber-400';
+    dot = 'bg-syncing';
   } else if (sync.status === 'connecting') {
     label =
       sync.retryDelayMs !== undefined
         ? `Reconnecting in ${Math.max(1, Math.ceil(sync.retryDelayMs / 1000))} s`
         : 'Connecting…';
-    dot = 'bg-amber-400';
+    dot = 'bg-syncing';
   } else if (sync.status === 'offline' || !online) {
     label = pendingCount > 0 ? `Offline · ${pendingCount} pending` : 'Offline';
-    dot = 'bg-slate-400';
+    dot = 'bg-offline';
   } else if (sync.status === 'error') {
     label = `Error: ${lastError ?? 'connection failed'}`;
-    dot = 'bg-red-500';
+    dot = 'bg-error';
   } else {
     label = 'Not connected';
-    dot = 'bg-slate-400';
+    dot = 'bg-offline';
   }
 
   const title = pendingCount > 0 ? `${pendingCount} pending change(s)` : undefined;
@@ -48,14 +48,14 @@ export function StatusBar() {
     <footer
       data-testid="status-bar"
       data-status={sync.status}
-      className="flex shrink-0 items-center gap-2 border-t border-slate-200 bg-white px-3 py-1 text-xs text-slate-600"
+      className="flex shrink-0 items-center gap-2 border-t border-line bg-pane px-3 py-1 text-xs text-fg-secondary"
     >
       <span aria-hidden="true" data-testid="status-dot" className={`h-2 w-2 rounded-full ${dot}`} />
       <span data-testid="status-text" role="status" title={title} className="truncate">
         {label}
       </span>
       {lastError && sync.status !== 'error' && (
-        <span className="ml-auto truncate text-slate-400" title={lastError}>
+        <span className="ml-auto truncate text-fg-faint" title={lastError}>
           Last error: {lastError}
         </span>
       )}

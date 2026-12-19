@@ -22,7 +22,7 @@ export function App() {
       <div
         data-testid="app"
         data-view="settings"
-        className="flex h-screen flex-col overflow-hidden bg-slate-50 text-slate-900"
+        className="flex h-screen flex-col overflow-hidden bg-app text-fg"
       >
         <div className="flex min-h-0 flex-1">
           <Sidebar />
@@ -35,11 +35,7 @@ export function App() {
 
   if (ready && !configured && summaries.length === 0) {
     return (
-      <div
-        data-testid="app"
-        data-view="setup"
-        className="h-screen overflow-hidden bg-slate-50 text-slate-900"
-      >
+      <div data-testid="app" data-view="setup" className="h-screen overflow-hidden bg-app text-fg">
         <SetupCard onOpenSettings={() => notes.getState().setView('settings')} />
       </div>
     );
@@ -49,7 +45,7 @@ export function App() {
     <div
       data-testid="app"
       data-view={view}
-      className="flex h-screen flex-col overflow-hidden bg-slate-50 text-slate-900"
+      className="flex h-screen flex-col overflow-hidden bg-app text-fg"
     >
       <OfflineBanner />
       <ConflictBanners />

@@ -7,9 +7,10 @@ import {
   useState,
 } from 'react';
 import type { MouseEvent } from 'react';
-import { renderMarkdownAsync } from '@notes/markdown';
+import { renderMarkdownAsync, type MarkdownTheme } from '@notes/markdown';
 import '@notes/markdown/katex.css';
 import './markdown.css';
+import { useThemeStore, type ResolvedTheme } from '../theme';
 import { patchRenderedLinks } from './links';
 
 const DEBOUNCE_MS = 150;
@@ -41,12 +42,15 @@ type MermaidApi = (typeof import('mermaid'))['default'];
 
 let mermaidPromise: Promise<MermaidApi> | undefined;
 
+// Mermaid only has a light "neutral" and a dark theme; the OS/theme choice picks one.
+const MERMAID_THEMES: Record<MarkdownTheme, 'neutral' | 'dark'> = {
+  light: 'neutral',
+  dark: 'dark',
+};
+
 function loadMermaid(): Promise<MermaidApi> {
   mermaidPromise ??= import('mermaid')
-    .then(({ default: mermaid }) => {
-      mermaid.initialize({ startOnLoad: false, theme: 'neutral', securityLevel: 'strict' });
-      return mermaid;
-    })
+    .then(({ default: mermaid }) => mermaid)
     .catch((error: unknown) => {
       mermaidPromise = undefined;
       throw error;
@@ -59,16 +63,23 @@ function loadMermaid(): Promise<MermaidApi> {
 // diagram source so unchanged diagrams do not re-render on every edit.
 let mermaidQueue: Promise<unknown> = Promise.resolve();
 
-async function renderDiagram(source: string): Promise<DiagramResult> {
+async function renderDiagram(source: string, theme: MarkdownTheme): Promise<DiagramResult> {
   try {
     const mermaid = await loadMermaid();
-    const host = document.createElement('pre');
-    host.className = 'mermaid';
-    host.textContent = source;
-    host.style.cssText = 'position:absolute;left:-10000px;top:0;visibility:hidden;';
-    document.body.append(host);
     const task = mermaidQueue.then(async (): Promise<DiagramResult> => {
+      const host = document.createElement('pre');
+      host.className = 'mermaid';
+      host.textContent = source;
+      host.style.cssText = 'position:absolute;left:-10000px;top:0;visibility:hidden;';
+      document.body.append(host);
       try {
+        // initialize() is global state, so it runs inside the serialized queue right before
+        // the diagram renders; a theme switch cannot race an in-flight render.
+        mermaid.initialize({
+          startOnLoad: false,
+          theme: MERMAID_THEMES[theme],
+          securityLevel: 'strict',
+        });
         await mermaid.run({ nodes: [host] });
         return { ok: true, svg: host.innerHTML };
       } catch (error) {
@@ -84,14 +95,16 @@ async function renderDiagram(source: string): Promise<DiagramResult> {
   }
 }
 
-function getDiagramEntry(cache: DiagramCache, source: string): DiagramEntry {
-  const existing = cache.get(source);
+function getDiagramEntry(cache: DiagramCache, source: string, theme: MarkdownTheme): DiagramEntry {
+  // The rendered SVG depends on the theme, so the cache keys on both.
+  const key = `${theme}\u0000${source}`;
+  const existing = cache.get(key);
   if (existing) return existing;
-  const entry: DiagramEntry = { promise: renderDiagram(source) };
+  const entry: DiagramEntry = { promise: renderDiagram(source, theme) };
   void entry.promise.then((result) => {
     entry.result = result;
   });
-  cache.set(source, entry);
+  cache.set(key, entry);
   return entry;
 }
 
@@ -108,14 +121,24 @@ function applyDiagramResult(node: HTMLElement, result: DiagramResult): void {
   node.setAttribute('data-processed', 'error');
 }
 
+// Once processed, a mermaid node's text is replaced by SVG/error markup. Keep its source
+// around (weakly) so a theme switch can re-hydrate the same node without losing the diagram.
+const diagramSources = new WeakMap<HTMLElement, string>();
+
 function hydrateDiagrams(
   container: HTMLElement,
   cache: DiagramCache,
+  theme: MarkdownTheme,
   isCancelled: () => boolean,
 ): void {
   const nodes = container.querySelectorAll<HTMLElement>('.mermaid:not([data-processed])');
   for (const node of nodes) {
-    const entry = getDiagramEntry(cache, node.textContent ?? '');
+    let source = diagramSources.get(node);
+    if (source === undefined) {
+      source = node.textContent ?? '';
+      diagramSources.set(node, source);
+    }
+    const entry = getDiagramEntry(cache, source, theme);
     if (entry.result) {
       applyDiagramResult(node, entry.result);
       continue;
@@ -146,6 +169,8 @@ export const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreview
     const hasRenderedRef = useRef(false);
     const onAssetMissingRef = useRef(onAssetMissing);
     const onOpenNoteRef = useRef(onOpenNote);
+    const resolvedTheme = useThemeStore((state) => state.resolvedTheme);
+    const hydratedThemeRef = useRef<ResolvedTheme>(resolvedTheme);
     const [html, setHtml] = useState('');
 
     onAssetMissingRef.current = onAssetMissing;
@@ -168,7 +193,7 @@ export const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreview
     useEffect(() => {
       let cancelled = false;
       const render = () => {
-        renderMarkdownAsync(markdown).then(
+        renderMarkdownAsync(markdown, { theme: resolvedTheme }).then(
           (result) => {
             if (!cancelled) setHtml(result);
           },
@@ -195,7 +220,7 @@ export const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreview
         cancelled = true;
         window.clearTimeout(timer);
       };
-    }, [markdown]);
+    }, [markdown, resolvedTheme]);
 
     // Link/asset patching and mermaid hydration both run against the rendered DOM.
     // Re-running on a changed `basePath` or `resolveAsset` identity updates the existing
@@ -209,12 +234,21 @@ export const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreview
         onAssetMissing: (vaultPath) => onAssetMissingRef.current?.(vaultPath),
         reportedMissing: reportedMissingRef.current,
       });
+      if (hydratedThemeRef.current !== resolvedTheme) {
+        hydratedThemeRef.current = resolvedTheme;
+        // Mermaid blocks are placeholders whose HTML is identical in both themes, so React
+        // can leave the previous theme's processed SVG in place. Clearing the marker
+        // re-hydrates every diagram from the theme-keyed cache.
+        for (const node of container.querySelectorAll<HTMLElement>('.mermaid[data-processed]')) {
+          node.removeAttribute('data-processed');
+        }
+      }
       let cancelled = false;
-      hydrateDiagrams(container, diagramCacheRef.current, () => cancelled);
+      hydrateDiagrams(container, diagramCacheRef.current, resolvedTheme, () => cancelled);
       return () => {
         cancelled = true;
       };
-    }, [html, basePath, resolveAsset]);
+    }, [html, basePath, resolveAsset, resolvedTheme]);
 
     const handleClick = (event: MouseEvent<HTMLDivElement>) => {
       const target = event.target;
