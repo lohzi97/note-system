@@ -7,6 +7,8 @@ export interface TauriCommands {
   keychain_load: { args: undefined; result: string | null };
   keychain_save: { args: { token: string }; result: null };
   keychain_clear: { args: undefined; result: null };
+  set_tray_status: { args: { text: string }; result: null };
+  set_close_to_tray: { args: { enabled: boolean }; result: null };
 }
 
 export type CommandName = keyof TauriCommands;

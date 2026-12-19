@@ -1,4 +1,7 @@
 import { useEffect, useState } from 'react';
+import { getAutostartEnabled, setAutostartEnabled } from '../tauri/desktop';
+import { isDesktopTauri } from '../tauri/is-tauri';
+import { useUpdaterStore } from '../tauri/updater';
 import {
   isTauriRuntime,
   testConnection,
@@ -17,9 +20,20 @@ export function SettingsView({ onClose }: SettingsViewProps) {
   const mirrorEnabled = useSettingsStore((state) => state.mirrorEnabled);
   const mirrorDir = useSettingsStore((state) => state.mirrorDir);
   const setMirror = useSettingsStore((state) => state.setMirror);
+  const closeToTray = useSettingsStore((state) => state.closeToTray === true);
+  const setCloseToTray = useSettingsStore((state) => state.setCloseToTray);
   const tokenBackend = useSettingsStore((state) => state.tokenBackend);
   const keychainReason = useSettingsStore((state) => state.keychainReason);
+  const updatePhase = useUpdaterStore((state) => state.phase);
+  const currentVersion = useUpdaterStore((state) => state.currentVersion);
+  const availableVersion = useUpdaterStore((state) => state.availableVersion);
+  const updateError = useUpdaterStore((state) => state.error);
+  const checkForUpdates = useUpdaterStore((state) => state.checkForUpdates);
+  const installUpdate = useUpdaterStore((state) => state.installUpdate);
   const desktop = isTauriRuntime();
+  const desktopUpdater = isDesktopTauri();
+  const [autostart, setAutostart] = useState<boolean | null>(null);
+  const [autostartError, setAutostartError] = useState<string | null>(null);
   const [serverUrl, setServerUrl] = useState(storedServerUrl);
   const [token, setToken] = useState(storedToken);
   const [testing, setTesting] = useState(false);
@@ -30,6 +44,54 @@ export function SettingsView({ onClose }: SettingsViewProps) {
     setServerUrl(storedServerUrl);
     setToken(storedToken);
   }, [storedServerUrl, storedToken]);
+
+  useEffect(() => {
+    if (!desktopUpdater) return;
+    let cancelled = false;
+    void getAutostartEnabled().then((enabled) => {
+      if (!cancelled) setAutostart(enabled);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [desktopUpdater]);
+
+  const handleAutostart = async (checked: boolean): Promise<void> => {
+    setAutostartError(null);
+    const outcome = await setAutostartEnabled(checked);
+    if (!outcome.ok) {
+      setAutostartError(outcome.error ?? 'could not change autostart');
+      return;
+    }
+    const enabled = await getAutostartEnabled();
+    setAutostart(enabled ?? checked);
+  };
+
+  const updateBusy =
+    updatePhase === 'checking' ||
+    updatePhase === 'downloading' ||
+    updatePhase === 'installing' ||
+    updatePhase === 'restarting';
+  let updateStatus: string;
+  if (updatePhase === 'checking') {
+    updateStatus =
+      currentVersion !== null ? `You're on v${currentVersion} · Checking…` : 'Checking…';
+  } else if (updatePhase === 'error') {
+    updateStatus =
+      currentVersion !== null
+        ? `You're on v${currentVersion} · Update failed: ${updateError ?? 'unknown error'}`
+        : `Update failed: ${updateError ?? 'unknown error'}`;
+  } else if (updatePhase === 'downloading') {
+    updateStatus = `You're on v${currentVersion ?? '?'} · Downloading v${availableVersion ?? '?'}…`;
+  } else if (updatePhase === 'installing' || updatePhase === 'restarting') {
+    updateStatus = `Installing v${availableVersion ?? '?'}…`;
+  } else if (availableVersion !== null) {
+    updateStatus = `You're on v${currentVersion ?? '?'} · v${availableVersion} available`;
+  } else if (updatePhase === 'current') {
+    updateStatus = `You're on v${currentVersion ?? '?'} · Up to date`;
+  } else {
+    updateStatus = currentVersion !== null ? `You're on v${currentVersion}` : '';
+  }
 
   const dirty = serverUrl !== storedServerUrl || token.trim() !== storedToken;
 
@@ -174,6 +236,88 @@ export function SettingsView({ onClose }: SettingsViewProps) {
                 </span>
               </span>
             </label>
+            {desktopUpdater && (
+              <>
+                <label className="mt-4 flex items-start gap-2">
+                  <input
+                    type="checkbox"
+                    data-testid="settings-close-to-tray"
+                    checked={closeToTray}
+                    onChange={(event) => setCloseToTray(event.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-line-strong"
+                  />
+                  <span>
+                    <span className="text-sm font-medium text-fg-secondary">Close to tray</span>
+                    <span className="mt-1 block text-xs text-fg-faint">
+                      Closing the window hides it to the tray; use the tray menu to quit.
+                    </span>
+                  </span>
+                </label>
+                <label className="mt-4 flex items-start gap-2">
+                  <input
+                    type="checkbox"
+                    data-testid="settings-autostart"
+                    checked={autostart === true}
+                    disabled={autostart === null}
+                    onChange={(event) => void handleAutostart(event.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-line-strong"
+                  />
+                  <span>
+                    <span className="text-sm font-medium text-fg-secondary">
+                      Start Notes at login
+                    </span>
+                    {autostart === null && (
+                      <span
+                        data-testid="settings-autostart-hint"
+                        className="mt-1 block text-xs text-fg-faint"
+                      >
+                        Autostart is unavailable on this system.
+                      </span>
+                    )}
+                    {autostartError !== null && (
+                      <span
+                        data-testid="settings-autostart-error"
+                        role="status"
+                        className="mt-1 block text-xs text-danger"
+                      >
+                        Could not change autostart: {autostartError}
+                      </span>
+                    )}
+                  </span>
+                </label>
+                <div className="mt-6" data-testid="settings-updates">
+                  <h4 className="text-sm font-medium text-fg-secondary">Updates</h4>
+                  <p
+                    data-testid="settings-update-status"
+                    role="status"
+                    className="mt-1 text-sm text-fg-secondary"
+                  >
+                    {updateStatus}
+                  </p>
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      data-testid="settings-check-updates"
+                      onClick={() => void checkForUpdates()}
+                      disabled={updateBusy}
+                      className="rounded-md border border-line-strong px-3 py-1.5 text-sm font-medium text-fg-secondary hover:bg-hover disabled:opacity-50"
+                    >
+                      {updatePhase === 'checking' ? 'Checking…' : 'Check for updates'}
+                    </button>
+                    {availableVersion !== null && !updateBusy && (
+                      <button
+                        type="button"
+                        data-testid="settings-install-update"
+                        onClick={() => void installUpdate()}
+                        className="rounded-md bg-accent-solid px-3 py-1.5 text-sm font-medium text-accent-fg hover:bg-accent-solid-hover disabled:opacity-50"
+                      >
+                        Install v{availableVersion}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </>
+            )}
           </section>
         )}
       </div>

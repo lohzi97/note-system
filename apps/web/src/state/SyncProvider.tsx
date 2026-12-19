@@ -13,6 +13,7 @@ import type { NotesBackend } from '../notes/notes-store';
 import { defaultMirrorDir, resolveBaseUrl, useSettingsStore } from '../settings/settings-store';
 import { getDefaultStore } from '../storage';
 import { createWebEngine } from '../sync';
+import { applyCloseToTray, setTrayStatus, syncTrayLabel } from '../tauri/desktop';
 import { isTauri } from '../tauri/is-tauri';
 import { startMirror } from '../tauri/mirror';
 import { getToken } from '../tauri/token-store';
@@ -129,6 +130,7 @@ function ProviderEffects({
 }): null {
   const mirrorEnabled = useSettingsStore((state) => state.mirrorEnabled);
   const mirrorDir = useSettingsStore((state) => state.mirrorDir);
+  const closeToTray = useSettingsStore((state) => state.closeToTray === true);
   const desktop = isTauri();
 
   useEffect(() => {
@@ -139,6 +141,7 @@ function ProviderEffects({
         retryDelayMs: engine ? engine.retryDelayMs : undefined,
         pendingCount: engine ? engine.pendingCount : 0,
       });
+      if (desktop) void setTrayStatus(syncTrayLabel(notes.getState().sync));
     };
 
     if (!engine) {
@@ -180,7 +183,7 @@ function ProviderEffects({
       unsubscribe();
       engine.stop();
     };
-  }, [engine, notes, assets]);
+  }, [engine, notes, assets, desktop]);
 
   useEffect(() => {
     let cancelled = false;
@@ -198,6 +201,11 @@ function ProviderEffects({
     if (!engine) return;
     return wireEngineLifecycle(engine);
   }, [engine]);
+
+  useEffect(() => {
+    if (!desktop) return;
+    void applyCloseToTray(closeToTray);
+  }, [desktop, closeToTray]);
 
   useEffect(() => {
     if (!desktop || !mirrorEnabled || mirrorDir === '') return;

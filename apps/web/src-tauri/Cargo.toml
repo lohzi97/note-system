@@ -1,6 +1,6 @@
 [package]
 name = "notes-app"
-version = "0.1.0"
+version = "0.2.0"
 description = "Personal note-taking system shell for desktop and mobile"
 authors = ["lohzi"]
 edition = "2021"
@@ -14,7 +14,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-sql = { version = "2", features = ["sqlite"] }
 tauri-plugin-store = "2"
 tauri-plugin-fs = "2"
@@ -22,6 +22,13 @@ tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+# Desktop-only plugins: auto-update, relaunch after install and login autostart.
+# Android/iOS do not build these (the updater has no mobile backend).
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
+tauri-plugin-autostart = "2"
 
 # OS keychain backends for the token commands in src/lib.rs. keyring 3 has no default
 # credential store, so each desktop platform enables its native one explicitly.

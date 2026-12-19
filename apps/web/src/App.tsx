@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { useNotesStore, useNotesStoreApi } from './notes';
 import { SettingsView, SetupCard } from './settings';
 import {
@@ -9,6 +10,7 @@ import {
   StatusBar,
 } from './shell';
 import { useAppContext } from './state';
+import { UpdateBanner, startUpdateChecker } from './tauri';
 
 export function App() {
   const { configured } = useAppContext();
@@ -17,6 +19,8 @@ export function App() {
   const summaries = useNotesStore((state) => state.summaries);
   const ready = useNotesStore((state) => state.ready);
 
+  useEffect(() => startUpdateChecker(), []);
+
   if (view === 'settings') {
     return (
       <div
@@ -24,6 +28,7 @@ export function App() {
         data-view="settings"
         className="flex h-screen flex-col overflow-hidden bg-app text-fg"
       >
+        <UpdateBanner />
         <div className="flex min-h-0 flex-1">
           <Sidebar />
           <SettingsView onClose={() => notes.getState().setView('notes')} />
@@ -47,6 +52,7 @@ export function App() {
       data-view={view}
       className="flex h-screen flex-col overflow-hidden bg-app text-fg"
     >
+      <UpdateBanner />
       <OfflineBanner />
       <ConflictBanners />
       <div className="flex min-h-0 flex-1">

@@ -1,0 +1,7 @@
+{
+  "identifier": "desktop",
+  "description": "Desktop-only plugins: self-update, relaunch after installing an update, and launch at login. Kept in a separate capability with a platform filter so Android/iOS builds, which do not compile these plugins, do not reference their permissions.",
+  "platforms": ["linux", "macOS", "windows"],
+  "windows": ["main"],
+  "permissions": ["updater:default", "process:default", "autostart:default"]
+}

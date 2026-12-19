@@ -33,6 +33,7 @@ describe('settings store', () => {
       token: '',
       mirrorEnabled: false,
       mirrorDir: '',
+      closeToTray: false,
       tokenBackend: 'localStorage',
       keychainReason: null,
     });
@@ -80,6 +81,29 @@ describe('settings store', () => {
       mirrorDir: '/home/me/Notes',
       token: 'new-token',
     });
+  });
+
+  it('persists the close-to-tray toggle and keeps it across other updates', () => {
+    useSettingsStore.getState().setCloseToTray(true);
+    expect(useSettingsStore.getState().closeToTray).toBe(true);
+    expect(stored()).toEqual({
+      serverUrl: defaultServerUrl(),
+      mirrorEnabled: false,
+      mirrorDir: '',
+      closeToTray: true,
+    });
+
+    useSettingsStore.getState().setSettings({ token: 'tok' });
+    expect(useSettingsStore.getState().closeToTray).toBe(true);
+    expect(stored()).toMatchObject({ token: 'tok', closeToTray: true });
+
+    useSettingsStore.getState().setMirror({ enabled: true, dir: '/home/me/Notes' });
+    expect(useSettingsStore.getState().closeToTray).toBe(true);
+    expect(stored()).toMatchObject({ mirrorEnabled: true, closeToTray: true });
+
+    useSettingsStore.getState().setCloseToTray(false);
+    expect(useSettingsStore.getState().closeToTray).toBe(false);
+    expect(stored()).not.toHaveProperty('closeToTray');
   });
 
   it('hydrates a keychain token without writing browser storage', () => {

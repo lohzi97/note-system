@@ -94,11 +94,14 @@ export interface SettingsState {
   /** Desktop only: mirror the vault into `mirrorDir` as plain files. Off by default. */
   mirrorEnabled: boolean;
   mirrorDir: string;
+  /** Desktop only: closing the window hides it to the tray instead of quitting. Off by default. */
+  closeToTray: boolean;
   tokenBackend: TokenBackend;
   /** Why the system keychain is unavailable, when `tokenBackend` fell back to localStorage. */
   keychainReason: string | null;
   setSettings(next: { serverUrl?: string; token?: string }): void;
   setMirror(next: { enabled?: boolean; dir?: string }): void;
+  setCloseToTray(enabled: boolean): void;
   /** Applies a token loaded from storage at startup without writing it back. */
   hydrateToken(token: string, backend: TokenBackend, reason?: string | null): void;
   resolveBaseUrl(): string;
@@ -110,6 +113,7 @@ interface StoredSettings {
   token: string;
   mirrorEnabled: boolean;
   mirrorDir: string;
+  closeToTray: boolean;
 }
 
 function readStoredSettings(): StoredSettings {
@@ -120,6 +124,7 @@ function readStoredSettings(): StoredSettings {
     token: readFallbackToken(),
     mirrorEnabled: record.mirrorEnabled === true,
     mirrorDir: typeof record.mirrorDir === 'string' ? record.mirrorDir : '',
+    closeToTray: record.closeToTray === true,
   };
 }
 
@@ -127,11 +132,15 @@ function writeStoredSettings(next: {
   serverUrl: string;
   mirrorEnabled: boolean;
   mirrorDir: string;
+  closeToTray: boolean;
 }): void {
   const record = readSettingsRecord();
   record.serverUrl = next.serverUrl;
   record.mirrorEnabled = next.mirrorEnabled;
   record.mirrorDir = next.mirrorDir;
+  // Omitted while off so the stored record keeps its existing shape for the default state.
+  if (next.closeToTray) record.closeToTray = true;
+  else delete record.closeToTray;
   writeSettingsRecord(record);
 }
 
@@ -155,6 +164,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   token: initial.token,
   mirrorEnabled: initial.mirrorEnabled,
   mirrorDir: initial.mirrorDir,
+  closeToTray: initial.closeToTray,
   tokenBackend: isTauri() ? 'keychain' : 'localStorage',
   keychainReason: null,
 
@@ -166,6 +176,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       serverUrl,
       mirrorEnabled: current.mirrorEnabled,
       mirrorDir: current.mirrorDir,
+      closeToTray: current.closeToTray,
     });
     set({ serverUrl, token });
     if (next.token !== undefined) persistToken(token);
@@ -175,8 +186,24 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     const current = get();
     const mirrorEnabled = next.enabled !== undefined ? next.enabled : current.mirrorEnabled;
     const mirrorDir = next.dir !== undefined ? next.dir : current.mirrorDir;
-    writeStoredSettings({ serverUrl: current.serverUrl, mirrorEnabled, mirrorDir });
+    writeStoredSettings({
+      serverUrl: current.serverUrl,
+      mirrorEnabled,
+      mirrorDir,
+      closeToTray: current.closeToTray,
+    });
     set({ mirrorEnabled, mirrorDir });
+  },
+
+  setCloseToTray(enabled): void {
+    const current = get();
+    writeStoredSettings({
+      serverUrl: current.serverUrl,
+      mirrorEnabled: current.mirrorEnabled,
+      mirrorDir: current.mirrorDir,
+      closeToTray: enabled,
+    });
+    set({ closeToTray: enabled });
   },
 
   hydrateToken(token, backend, reason): void {

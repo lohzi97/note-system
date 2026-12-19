@@ -16,6 +16,7 @@ import { DexieNoteStore } from './storage/dexie-store';
 import { defaultServerUrl, useSettingsStore } from './settings/settings-store';
 import { useAssetsStore } from './assets/asset-store';
 import { randomUuid } from './notes/ids';
+import { useUpdaterStore } from './tauri/updater';
 
 vi.mock('./editor/MarkdownEditor', () => ({
   MarkdownEditor: (props: {
@@ -267,8 +268,19 @@ describe('App', () => {
       token: '',
       mirrorEnabled: false,
       mirrorDir: '',
+      closeToTray: false,
       tokenBackend: 'localStorage',
       keychainReason: null,
+    });
+    useUpdaterStore.setState({
+      phase: 'idle',
+      currentVersion: null,
+      availableVersion: null,
+      notes: null,
+      downloadedBytes: 0,
+      totalBytes: null,
+      error: null,
+      dismissedVersion: null,
     });
     useAssetsStore.setState({ assets: {}, urls: {}, version: 0 });
     counter += 1;
@@ -687,5 +699,100 @@ describe('App', () => {
     expect(container.querySelector('[data-testid="settings-token-storage"]')?.textContent).toBe(
       'Stored in system keychain',
     );
+
+    const closeToTray = container.querySelector<HTMLInputElement>(
+      '[data-testid="settings-close-to-tray"]',
+    );
+    expect(closeToTray?.checked).toBe(false);
+    await act(async () => {
+      closeToTray?.click();
+      await flush();
+    });
+    expect(useSettingsStore.getState().closeToTray).toBe(true);
+    expect(
+      container.querySelector<HTMLInputElement>('[data-testid="settings-close-to-tray"]')?.checked,
+    ).toBe(true);
+    expect(
+      container.querySelector<HTMLInputElement>('[data-testid="settings-autostart"]')?.disabled,
+    ).toBe(true);
+    expect(container.querySelector('[data-testid="settings-autostart-hint"]')).not.toBeNull();
+
+    await act(async () => {
+      useUpdaterStore.setState({
+        phase: 'current',
+        currentVersion: '0.2.0',
+        availableVersion: null,
+        error: null,
+      });
+      await flush();
+    });
+    expect(container.querySelector('[data-testid="settings-update-status"]')?.textContent).toBe(
+      "You're on v0.2.0 · Up to date",
+    );
+
+    await act(async () => {
+      useUpdaterStore.setState({ phase: 'available', availableVersion: '0.3.0' });
+      await flush();
+    });
+    expect(container.querySelector('[data-testid="settings-update-status"]')?.textContent).toBe(
+      "You're on v0.2.0 · v0.3.0 available",
+    );
+    expect(container.querySelector('[data-testid="settings-install-update"]')?.textContent).toBe(
+      'Install v0.3.0',
+    );
+
+    const checkButton = container.querySelector<HTMLButtonElement>(
+      '[data-testid="settings-check-updates"]',
+    );
+    expect(checkButton).not.toBeNull();
+    await act(async () => {
+      checkButton?.click();
+      await flush();
+    });
+    await waitFor(() => useUpdaterStore.getState().phase === 'error');
+    await waitFor(() =>
+      (
+        container.querySelector('[data-testid="settings-update-status"]')?.textContent ?? ''
+      ).includes('Update failed:'),
+    );
+  });
+
+  it('shows the update banner, progress and dismisses it with Later', async () => {
+    useUpdaterStore.setState({
+      phase: 'available',
+      currentVersion: '0.2.0',
+      availableVersion: '0.3.0',
+      notes: 'Fixes',
+      dismissedVersion: null,
+    });
+    await render();
+    await waitFor(() => container.querySelector('[data-testid="update-banner"]') !== null);
+    expect(container.querySelector('[data-testid="update-available"]')?.textContent).toBe(
+      'Update available — v0.3.0',
+    );
+    expect(container.querySelector('[data-testid="update-install"]')?.textContent).toBe('Install');
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="update-later"]')?.click();
+      await flush();
+    });
+    expect(useUpdaterStore.getState().dismissedVersion).toBe('0.3.0');
+    expect(container.querySelector('[data-testid="update-banner"]')).toBeNull();
+  });
+
+  it('shows download progress in the banner', async () => {
+    useUpdaterStore.setState({
+      phase: 'downloading',
+      currentVersion: '0.2.0',
+      availableVersion: '0.3.0',
+      downloadedBytes: 50,
+      totalBytes: 200,
+      dismissedVersion: null,
+    });
+    await render();
+    await waitFor(() => container.querySelector('[data-testid="update-progress"]') !== null);
+    expect(container.querySelector('[data-testid="update-progress"]')?.textContent).toBe(
+      'Downloading v0.3.0… 25%',
+    );
+    expect(container.querySelector('[data-testid="update-install"]')).toBeNull();
   });
 });
