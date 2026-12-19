@@ -1,0 +1,691 @@
+import 'fake-indexeddb/auto';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Note } from '@notes/protocol';
+import type { SyncEvent, SyncStatus } from '@notes/sync-engine';
+import { App } from './App';
+import {
+  SyncProvider,
+  type AppAssetService,
+  type AppEngine,
+  type AppServices,
+} from './state/SyncProvider';
+import { NotesDatabase } from './storage/db';
+import { DexieNoteStore } from './storage/dexie-store';
+import { defaultServerUrl, useSettingsStore } from './settings/settings-store';
+import { useAssetsStore } from './assets/asset-store';
+import { randomUuid } from './notes/ids';
+
+vi.mock('./editor/MarkdownEditor', () => ({
+  MarkdownEditor: (props: {
+    value: string;
+    onChange: (next: string) => void;
+    readOnly?: boolean;
+    documentKey?: string;
+  }) => (
+    <textarea
+      data-testid="editor-mock"
+      data-document-key={props.documentKey ?? ''}
+      value={props.value}
+      readOnly={props.readOnly ?? false}
+      onChange={(event) => props.onChange(event.target.value)}
+    />
+  ),
+}));
+
+vi.mock('./preview/MarkdownPreview', () => ({
+  MarkdownPreview: (props: { markdown: string; basePath?: string }) => (
+    <div data-testid="preview-mock" data-base-path={props.basePath ?? ''}>
+      {props.markdown}
+    </div>
+  ),
+}));
+
+interface FakeCalls {
+  edit: { id: string; content: string; title: string | undefined }[];
+  create: { path: string; content: string; title: string | undefined; id: string | undefined }[];
+  move: { id: string; newPath: string; content: string | undefined; title: string | undefined }[];
+  delete: string[];
+  restore: string[];
+  flush: number;
+  start: number;
+  stop: number;
+  handleOnline: number;
+  handleOffline: number;
+}
+
+interface FakeEngine extends AppEngine {
+  calls: FakeCalls;
+  emit(event: SyncEvent): void;
+  setStatus(
+    status: SyncStatus,
+    patch?: Partial<{
+      pendingCount: number;
+      lastSyncedAt: number | undefined;
+      retryDelayMs: number | undefined;
+    }>,
+  ): void;
+}
+
+function createFakeEngine(store: DexieNoteStore): FakeEngine {
+  const listeners = new Set<(event: SyncEvent) => void>();
+  const calls: FakeCalls = {
+    edit: [],
+    create: [],
+    move: [],
+    delete: [],
+    restore: [],
+    flush: 0,
+    start: 0,
+    stop: 0,
+    handleOnline: 0,
+    handleOffline: 0,
+  };
+  let status: SyncStatus = 'live';
+  let pendingCount = 0;
+  let lastSyncedAt: number | undefined = Date.now();
+  let retryDelayMs: number | undefined;
+
+  const emit = (event: SyncEvent): void => {
+    for (const listener of [...listeners]) listener(event);
+  };
+
+  const engine: FakeEngine = {
+    calls,
+    emit,
+    get status() {
+      return status;
+    },
+    get pendingCount() {
+      return pendingCount;
+    },
+    get lastSyncedAt() {
+      return lastSyncedAt;
+    },
+    get retryDelayMs() {
+      return retryDelayMs;
+    },
+    setStatus(next, patch) {
+      status = next;
+      if (patch?.pendingCount !== undefined) pendingCount = patch.pendingCount;
+      if ('lastSyncedAt' in (patch ?? {})) lastSyncedAt = patch?.lastSyncedAt;
+      if ('retryDelayMs' in (patch ?? {})) retryDelayMs = patch?.retryDelayMs;
+      emit({ type: 'status', status: next });
+    },
+    start() {
+      calls.start += 1;
+    },
+    stop() {
+      calls.stop += 1;
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    async edit(id, content, meta) {
+      calls.edit.push({ id, content, title: meta?.title });
+      const note = await store.getNote(id);
+      if (note) {
+        await store.upsertLocal(
+          { ...note, content, ...(meta?.title !== undefined ? { title: meta.title } : {}) },
+          note.rev,
+        );
+      }
+    },
+    async create(path, content, meta) {
+      calls.create.push({ path, content, title: meta?.title, id: meta?.id });
+      const now = new Date().toISOString();
+      const note: Note = {
+        id: meta?.id ?? randomUuid(),
+        path,
+        title: meta?.title ?? path,
+        rev: 0,
+        hash: 'a'.repeat(64),
+        size: content.length,
+        createdAt: now,
+        updatedAt: now,
+        deletedAt: null,
+        content,
+      };
+      await store.upsertLocal(note, 0);
+      return note;
+    },
+    async move(id, newPath, options) {
+      calls.move.push({
+        id,
+        newPath,
+        content: options?.content,
+        title: options?.title,
+      });
+      const note = await store.getNote(id);
+      if (note) {
+        await store.upsertLocal(
+          {
+            ...note,
+            path: newPath,
+            ...(options?.content !== undefined ? { content: options.content } : {}),
+            ...(options?.title !== undefined ? { title: options.title } : {}),
+          },
+          note.rev,
+        );
+      }
+    },
+    async delete(id) {
+      calls.delete.push(id);
+      const note = await store.getNote(id);
+      if (note) {
+        const now = new Date().toISOString();
+        await store.applyRemote({ ...note, deletedAt: now, updatedAt: now, size: 0 });
+      }
+      emit({ type: 'notesChanged' });
+    },
+    async restore(id) {
+      calls.restore.push(id);
+      const note = await store.getNote(id);
+      if (note) await store.upsertLocal({ ...note, deletedAt: null }, note.rev);
+    },
+    async flush() {
+      calls.flush += 1;
+    },
+    handleOnline() {
+      calls.handleOnline += 1;
+    },
+    handleOffline() {
+      calls.handleOffline += 1;
+    },
+  };
+  return engine;
+}
+
+const fakeAssets: AppAssetService = {
+  init: async () => undefined,
+  refresh: async () => undefined,
+  ensureAssets: async () => undefined,
+  uploadAsset: async () => null,
+  resolveAsset: () => undefined,
+  lookupAsset: () => undefined,
+};
+
+function makeNote(overrides: Partial<Note> = {}): Note {
+  const content = overrides.content ?? '---\ntitle: Hello\n---\n# Hello\n\nBody text\n';
+  return {
+    id: randomUuid(),
+    path: 'notes/hello.md',
+    title: 'Hello',
+    rev: 1,
+    hash: 'b'.repeat(64),
+    size: content.length,
+    createdAt: '2026-12-19T10:00:00.000Z',
+    updatedAt: '2026-12-19T10:00:00.000Z',
+    deletedAt: null,
+    content,
+    ...overrides,
+  };
+}
+
+function setInputValue(input: HTMLInputElement | HTMLTextAreaElement, value: string): void {
+  const prototype =
+    input instanceof HTMLTextAreaElement
+      ? HTMLTextAreaElement.prototype
+      : HTMLInputElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(prototype, 'value')?.set;
+  setter?.call(input, value);
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+async function flush(): Promise<void> {
+  for (let i = 0; i < 6; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+}
+
+async function waitFor(check: () => boolean, attempts = 100): Promise<void> {
+  for (let i = 0; i < attempts; i += 1) {
+    if (check()) return;
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 2));
+    });
+  }
+}
+
+describe('App', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  let db: NotesDatabase;
+  let store: DexieNoteStore;
+  let counter = 0;
+
+  beforeEach(() => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    Reflect.deleteProperty(window, '__TAURI_INTERNALS__');
+    window.localStorage.clear();
+    useSettingsStore.setState({
+      serverUrl: defaultServerUrl(),
+      token: '',
+      mirrorEnabled: false,
+      mirrorDir: '',
+      tokenBackend: 'localStorage',
+      keychainReason: null,
+    });
+    useAssetsStore.setState({ assets: {}, urls: {}, version: 0 });
+    counter += 1;
+    db = new NotesDatabase(`notes-app-app-test-${counter}-${Date.now()}`);
+    store = new DexieNoteStore(db);
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+  });
+
+  afterEach(async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+    Reflect.deleteProperty(window, '__TAURI_INTERNALS__');
+    await db.delete();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  async function render(
+    options: {
+      engine?: FakeEngine | null;
+      configured?: boolean;
+    } = {},
+  ): Promise<FakeEngine> {
+    const engine = options.engine === undefined ? createFakeEngine(store) : options.engine;
+    const services: AppServices = {
+      store,
+      engine,
+      assets: fakeAssets,
+      configured: options.configured ?? engine !== null,
+    };
+    await act(async () => {
+      root.render(
+        <SyncProvider services={services}>
+          <App />
+        </SyncProvider>,
+      );
+      await flush();
+    });
+    return engine as FakeEngine;
+  }
+
+  function noteItems(): HTMLElement[] {
+    return Array.from(container.querySelectorAll<HTMLElement>('[data-testid="note-item"]'));
+  }
+
+  it('shows the setup card on first run with no notes and saves the token on Connect', async () => {
+    await render({ engine: null });
+    await waitFor(() => container.querySelector('[data-testid="setup-card"]') !== null);
+    expect(container.querySelector('[data-testid="setup-card"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="setup-token"]')).not.toBeNull();
+    expect(noteItems()).toHaveLength(0);
+
+    const tokenInput = container.querySelector<HTMLInputElement>('[data-testid="setup-token"]');
+    if (!tokenInput) throw new Error('missing token input');
+    await act(async () => {
+      setInputValue(tokenInput, '  my-token  ');
+      await flush();
+    });
+    const connect = container.querySelector<HTMLButtonElement>('[data-testid="setup-connect"]');
+    await act(async () => {
+      connect?.click();
+      await flush();
+    });
+    expect(useSettingsStore.getState().token).toBe('my-token');
+  });
+
+  it('renders notes from the store and shows the body (without frontmatter) in the editor', async () => {
+    await store.applyRemote(
+      makeNote({
+        id: '11111111-1111-4111-8111-111111111111',
+        path: 'notes/hello.md',
+        title: 'Hello',
+        updatedAt: '2026-12-19T11:00:00.000Z',
+      }),
+    );
+    await store.applyRemote(
+      makeNote({
+        id: '22222222-2222-4222-8222-222222222222',
+        path: 'IT/Guide.md',
+        title: 'Guide',
+        content: '---\ntitle: Guide\n---\n# Guide\n',
+        updatedAt: '2026-12-19T12:00:00.000Z',
+      }),
+    );
+
+    await render();
+    await waitFor(() => noteItems().length === 2);
+    await waitFor(() => container.querySelector('[data-testid="note-workspace"]') !== null);
+
+    const items = noteItems();
+    expect(items).toHaveLength(2);
+    expect(
+      items.map((item) => item.querySelector('[data-testid="note-item-title"]')?.textContent),
+    ).toEqual(['Guide', 'Hello']);
+    // The most recently updated note is selected automatically.
+    expect(
+      container.querySelector('[data-testid="note-workspace"]')?.getAttribute('data-note-id'),
+    ).toBe('22222222-2222-4222-8222-222222222222');
+    const editor = container.querySelector<HTMLTextAreaElement>('[data-testid="editor-mock"]');
+    expect(editor?.value).toBe('# Guide\n');
+    expect(container.querySelector('[data-testid="preview-mock"]')?.textContent).toBe('# Guide\n');
+    expect(container.querySelector('[data-testid="folder-row"]')?.getAttribute('data-folder')).toBe(
+      'IT',
+    );
+  });
+
+  it('filters the note list with the search box', async () => {
+    await store.applyRemote(
+      makeNote({
+        id: '11111111-1111-4111-8111-111111111111',
+        path: 'notes/alpha.md',
+        title: 'Alpha',
+        content: '---\ntitle: Alpha\n---\nKubernetes deployment notes\n',
+      }),
+    );
+    await store.applyRemote(
+      makeNote({
+        id: '22222222-2222-4222-8222-222222222222',
+        path: 'notes/beta.md',
+        title: 'Beta',
+        content: '---\ntitle: Beta\n---\nGrocery list\n',
+      }),
+    );
+    await render();
+    await waitFor(() => noteItems().length === 2);
+    expect(noteItems()).toHaveLength(2);
+
+    const input = container.querySelector<HTMLInputElement>('[data-testid="search-input"]');
+    if (!input) throw new Error('missing search input');
+    await act(async () => {
+      setInputValue(input, 'kubernetes');
+      await flush();
+    });
+    await waitFor(() => noteItems().length === 1);
+    expect(noteItems().map((item) => item.getAttribute('data-note-path'))).toEqual([
+      'notes/alpha.md',
+    ]);
+
+    await act(async () => {
+      setInputValue(input, 'beta');
+      await flush();
+    });
+    await waitFor(() => noteItems()[0]?.getAttribute('data-note-path') === 'notes/beta.md');
+    expect(noteItems().map((item) => item.getAttribute('data-note-path'))).toEqual([
+      'notes/beta.md',
+    ]);
+
+    await act(async () => {
+      setInputValue(input, '');
+      await flush();
+    });
+    await waitFor(() => noteItems().length === 2);
+    expect(noteItems()).toHaveLength(2);
+  });
+
+  it('creates, renames and deletes notes through the engine', async () => {
+    const engine = await render();
+    await waitFor(() => container.querySelector('[data-testid="note-list-empty"]') !== null);
+    expect(container.querySelector('[data-testid="empty-note"]')).not.toBeNull();
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="new-note-button"]')?.click();
+      await flush();
+    });
+    expect(engine.calls.create).toHaveLength(1);
+    expect(engine.calls.create[0]?.path).toBe('Untitled.md');
+    expect(engine.calls.create[0]?.content).toContain('title: Untitled');
+    expect(engine.calls.create[0]?.id).toBeDefined();
+    expect(engine.calls.create[0]?.content).toContain(`id: ${engine.calls.create[0]?.id}`);
+
+    await waitFor(() => noteItems().length === 1);
+    expect(noteItems()).toHaveLength(1);
+    const created = engine.calls.create[0];
+    expect(created).toBeDefined();
+    await waitFor(() => container.querySelector('[data-testid="editor-mock"]') !== null);
+
+    const editor = container.querySelector<HTMLTextAreaElement>('[data-testid="editor-mock"]');
+    if (!editor) throw new Error('missing editor');
+    await act(async () => {
+      setInputValue(editor, '# Untitled\n\nHello world\n');
+      await flush();
+    });
+    expect(engine.calls.edit).toHaveLength(1);
+    expect(engine.calls.edit[0]?.content).toContain('Hello world');
+    expect(engine.calls.edit[0]?.content).toContain('---');
+
+    const titleInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="note-title-input"]',
+    );
+    if (!titleInput) throw new Error('missing title input');
+    await act(async () => {
+      titleInput.focus();
+      setInputValue(titleInput, 'Renamed');
+      titleInput.blur();
+      await flush();
+    });
+    expect(engine.calls.move).toHaveLength(1);
+    expect(engine.calls.move[0]?.newPath).toBe('Renamed.md');
+    expect(engine.calls.move[0]?.title).toBe('Renamed');
+    await waitFor(
+      () =>
+        container.querySelector('[data-testid="breadcrumb-current"]')?.textContent === 'Renamed',
+    );
+    expect(container.querySelector('[data-testid="breadcrumb-current"]')?.textContent).toBe(
+      'Renamed',
+    );
+
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="delete-note"]')?.click();
+      await flush();
+    });
+    expect(engine.calls.delete).toHaveLength(1);
+    expect(engine.calls.delete[0]).toBeDefined();
+    await waitFor(() => noteItems().length === 0);
+    expect(noteItems()).toHaveLength(0);
+  });
+
+  it('reflects engine status in the status bar and shows the offline banner', async () => {
+    const engine = await render();
+
+    await act(async () => {
+      engine.setStatus('syncing');
+      await flush();
+    });
+    expect(container.querySelector('[data-testid="status-text"]')?.textContent).toBe('Syncing…');
+
+    await act(async () => {
+      engine.setStatus('connecting', { retryDelayMs: 4_000 });
+      await flush();
+    });
+    expect(container.querySelector('[data-testid="status-text"]')?.textContent).toBe(
+      'Reconnecting in 4 s',
+    );
+
+    await act(async () => {
+      engine.setStatus('offline', { pendingCount: 3, retryDelayMs: undefined });
+      await flush();
+    });
+    expect(container.querySelector('[data-testid="status-text"]')?.textContent).toBe(
+      'Offline · 3 pending',
+    );
+    expect(container.querySelector('[data-testid="offline-banner"]')).not.toBeNull();
+
+    await act(async () => {
+      engine.emit({ type: 'error', message: 'invalid token' });
+      engine.setStatus('error', { pendingCount: 0 });
+      await flush();
+    });
+    expect(container.querySelector('[data-testid="status-text"]')?.textContent).toBe(
+      'Error: invalid token',
+    );
+
+    await act(async () => {
+      engine.setStatus('live', { lastSyncedAt: Date.parse('2026-12-19T12:03:00.000Z') });
+      await flush();
+    });
+    expect(container.querySelector('[data-testid="status-text"]')?.textContent).toMatch(
+      /^Live · synced /,
+    );
+    expect(container.querySelector('[data-testid="offline-banner"]')).toBeNull();
+  });
+
+  it('counts locally dirty notes while offline even when the engine pending count is stale', async () => {
+    await store.applyRemote(
+      makeNote({ content: '---\ntitle: Hello\n---\n# Hello\n\nBody text\n' }),
+    );
+    const engine = await render();
+    await waitFor(() => container.querySelector('[data-testid="editor-mock"]') !== null);
+    const editor = container.querySelector<HTMLTextAreaElement>('[data-testid="editor-mock"]');
+    if (!editor) throw new Error('missing editor');
+    await act(async () => {
+      setInputValue(editor, '# Hello\n\nEdited while offline\n');
+      await flush();
+    });
+    // The engine reports no pending changes (it emits no status event for an offline edit that
+    // leaves the status at "offline"); the store's dirty note still counts.
+    await act(async () => {
+      engine.setStatus('offline', { pendingCount: 0, retryDelayMs: undefined });
+      await flush();
+    });
+    expect(container.querySelector('[data-testid="status-text"]')?.textContent).toBe(
+      'Offline · 1 pending',
+    );
+  });
+
+  it('shows a dismissible conflict banner and opens the conflict copy', async () => {
+    const originalId = '11111111-1111-4111-8111-111111111111';
+    const copyId = '33333333-3333-4333-8333-333333333333';
+    const copyPath = 'notes/hello (conflict 2026-12-19 12-02).md';
+    await store.applyRemote(
+      makeNote({
+        id: originalId,
+        path: 'notes/hello.md',
+        title: 'Hello',
+        updatedAt: '2026-12-19T11:00:00.000Z',
+      }),
+    );
+    await store.applyRemote(
+      makeNote({
+        id: copyId,
+        path: copyPath,
+        title: 'hello (conflict 2026-12-19 12-02)',
+        content: '---\ntitle: hello (conflict 2026-12-19 12-02)\n---\nConflicted text\n',
+        updatedAt: '2026-12-19T12:02:00.000Z',
+      }),
+    );
+    const engine = await render();
+
+    await act(async () => {
+      engine.emit({ type: 'conflict', id: originalId, conflictId: copyId, path: copyPath });
+      await flush();
+    });
+    const banner = container.querySelector('[data-testid="conflict-banner"]');
+    expect(banner?.textContent).toContain(`Conflict copy created: ${copyPath}`);
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="conflict-open"]')?.click();
+      await flush();
+    });
+    expect(
+      container.querySelector('[data-testid="note-workspace"]')?.getAttribute('data-note-id'),
+    ).toBe(copyId);
+    expect(container.querySelector('[data-testid="conflict-banner"]')).toBeNull();
+
+    await act(async () => {
+      engine.emit({ type: 'conflict', id: originalId, conflictId: copyId, path: copyPath });
+      await flush();
+    });
+    expect(container.querySelector('[data-testid="conflict-banner"]')).not.toBeNull();
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="conflict-dismiss"]')?.click();
+      await flush();
+    });
+    expect(container.querySelector('[data-testid="conflict-banner"]')).toBeNull();
+  });
+
+  it('lists tombstones in Trash and restores them through the engine', async () => {
+    const trashedId = '44444444-4444-4444-8444-444444444444';
+    await store.applyRemote(
+      makeNote({
+        id: trashedId,
+        path: 'notes/gone.md',
+        title: 'Gone',
+        deletedAt: '2026-12-19T12:30:00.000Z',
+        content: '---\ntitle: Gone\n---\n',
+        updatedAt: '2026-12-19T12:30:00.000Z',
+      }),
+    );
+    const engine = await render();
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="nav-trash"]')?.click();
+      await flush();
+    });
+    await waitFor(() => noteItems().length === 1);
+    expect(noteItems()).toHaveLength(1);
+    expect(noteItems()[0]?.getAttribute('data-note-path')).toBe('notes/gone.md');
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="note-item-restore"]')?.click();
+      await flush();
+    });
+    expect(engine.calls.restore).toEqual([trashedId]);
+  });
+
+  it('shows the desktop section in Settings when running in the Tauri shell', async () => {
+    Object.defineProperty(window, '__TAURI_INTERNALS__', {
+      value: {},
+      configurable: true,
+      writable: true,
+    });
+    useSettingsStore.setState({
+      mirrorEnabled: false,
+      mirrorDir: '/home/tester/Notes',
+      tokenBackend: 'localStorage',
+      keychainReason: 'no session bus',
+    });
+    await render();
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="nav-settings"]')?.click();
+      await flush();
+    });
+    await waitFor(() => container.querySelector('[data-testid="settings-desktop"]') !== null);
+    expect(container.querySelector('[data-testid="settings-token-storage"]')?.textContent).toBe(
+      'Stored in browser storage (keychain unavailable: no session bus)',
+    );
+    expect(container.querySelector('[data-testid="settings-mirror-dir"]')?.textContent).toBe(
+      '/home/tester/Notes',
+    );
+    expect(container.querySelector('[data-testid="settings-desktop"]')?.textContent).toContain(
+      'Files appear as plain markdown; edits there are not synced back',
+    );
+
+    const toggle = container.querySelector<HTMLInputElement>(
+      '[data-testid="settings-mirror-enabled"]',
+    );
+    expect(toggle?.checked).toBe(false);
+    await act(async () => {
+      toggle?.click();
+      await flush();
+    });
+    expect(useSettingsStore.getState().mirrorEnabled).toBe(true);
+    expect(
+      container.querySelector<HTMLInputElement>('[data-testid="settings-mirror-enabled"]')?.checked,
+    ).toBe(true);
+
+    await act(async () => {
+      useSettingsStore.setState({ tokenBackend: 'keychain', keychainReason: null });
+      await flush();
+    });
+    expect(container.querySelector('[data-testid="settings-token-storage"]')?.textContent).toBe(
+      'Stored in system keychain',
+    );
+  });
+});
