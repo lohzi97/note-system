@@ -1,0 +1,452 @@
+import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { dirname, extname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { expect, test } from '@playwright/test';
+import { E2E_TOKEN } from './constants';
+import { FIXTURE_PATHS } from './fixture-vault';
+import {
+  closeDevices,
+  connect,
+  contentOf,
+  editorContent,
+  noteItem,
+  noteItemById,
+  openDevice,
+  previewBody,
+  recordLatency,
+  restBootstrap,
+  selectNote,
+  waitForServer,
+} from './helpers';
+
+const webRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const distDir = join(webRoot, 'dist');
+
+test.afterEach(async () => {
+  await closeDevices();
+});
+
+test('1. first run shows the setup card and bootstraps the fixture vault', async ({ browser }) => {
+  const { page } = await openDevice(browser);
+  await page.goto('/');
+  await expect(page.getByTestId('app')).toHaveAttribute('data-view', 'setup');
+  await expect(page.getByTestId('setup-card')).toBeVisible();
+
+  // An empty token is rejected client-side before anything is saved.
+  await page.getByTestId('setup-connect').click();
+  await expect(page.getByTestId('setup-error')).toContainText('Enter the server token');
+
+  await page.getByTestId('setup-token').fill(E2E_TOKEN);
+  await page.getByTestId('setup-connect').click();
+  await expect(page.getByTestId('app')).toHaveAttribute('data-view', 'notes');
+  await expect(page.getByTestId('status-bar')).toHaveAttribute('data-status', 'live', {
+    timeout: 20_000,
+  });
+  await expect(page.getByTestId('setup-card')).toHaveCount(0);
+  await expect(page.getByTestId('status-text')).toContainText('Live');
+
+  await expect(page.getByTestId('note-item')).toHaveCount(3);
+  for (const notePath of [FIXTURE_PATHS.welcome, FIXTURE_PATHS.second, FIXTURE_PATHS.third]) {
+    await expect(noteItem(page, notePath)).toBeVisible();
+  }
+  // The local media file was indexed as an asset alongside the notes.
+  const snapshot = await restBootstrap();
+  expect(snapshot.assets.map((asset) => asset.path)).toContain(FIXTURE_PATHS.image);
+});
+
+test('2. live sync: a note created on A reaches B within 3 s', async ({ browser }) => {
+  const a = await openDevice(browser);
+  const b = await openDevice(browser);
+  await connect(a.page);
+  await connect(b.page);
+
+  await a.page.getByTestId('new-note-button').click();
+  const workspaceA = a.page.getByTestId('note-workspace');
+  await expect(workspaceA).toBeVisible();
+  const noteId = await workspaceA.getAttribute('data-note-id');
+  expect(noteId).toBeTruthy();
+
+  const editor = editorContent(a.page);
+  await editor.click();
+  await a.page.keyboard.type('# Hello from A');
+  await a.page.keyboard.press('Enter');
+  await a.page.keyboard.type('Synced line from device A.');
+  const stoppedTypingAt = Date.now();
+  await expect(editor).toContainText('# Hello from A');
+
+  // B shows the new note in its list without any manual refresh.
+  const bItem = noteItemById(b.page, noteId ?? '');
+  await expect(bItem).toBeVisible({ timeout: 3_000 });
+  recordLatency(
+    'A→B new note visible in B list (from last keystroke, includes 800 ms debounce)',
+    Date.now() - stoppedTypingAt,
+  );
+
+  const openedAt = Date.now();
+  await bItem.getByTestId('note-item-select').click();
+  await expect(previewBody(b.page).locator('h1')).toContainText('Hello from A', {
+    timeout: 3_000,
+  });
+  recordLatency('A→B note content rendered on B (from opening the note)', Date.now() - openedAt);
+  await b.page.screenshot({ path: '/tmp/c3-live-sync.png' });
+});
+
+test('3. rename propagates to B and to the server', async ({ browser }) => {
+  const a = await openDevice(browser);
+  const b = await openDevice(browser);
+  await connect(a.page);
+  await connect(b.page);
+
+  await selectNote(a.page, FIXTURE_PATHS.third);
+  const titleInput = a.page.getByTestId('note-title-input');
+  await expect(titleInput).toHaveValue('Third');
+
+  const renamedAt = Date.now();
+  await titleInput.fill('Third Renamed');
+  await titleInput.press('Enter');
+
+  const newPath = 'Projects/Third Renamed.md';
+  await expect(noteItem(b.page, newPath).getByTestId('note-item-title')).toHaveText(
+    'Third Renamed',
+    { timeout: 3_000 },
+  );
+  recordLatency(
+    'A→B rename visible in B list (from committing the new title)',
+    Date.now() - renamedAt,
+  );
+
+  const renamedOnServerAt = Date.now();
+  await waitForServer(
+    (snapshot) =>
+      snapshot.notes.some((note) => note.path === newPath && note.title === 'Third Renamed') &&
+      !snapshot.notes.some((note) => note.path === FIXTURE_PATHS.third),
+    3_000,
+    'renamed note on the server',
+  );
+  recordLatency('rename visible via bootstrap REST (from commit)', Date.now() - renamedOnServerAt);
+});
+
+test('4. delete → trash → restore propagates to both devices', async ({ browser }) => {
+  const a = await openDevice(browser);
+  const b = await openDevice(browser);
+  await connect(a.page);
+  await connect(b.page);
+
+  const itemA = noteItem(a.page, FIXTURE_PATHS.welcome);
+  await expect(itemA).toBeVisible();
+  const noteId = await itemA.getAttribute('data-note-id');
+  expect(noteId).toBeTruthy();
+  await itemA.getByTestId('note-item-select').click();
+  await expect(a.page.getByTestId('note-title-input')).toHaveValue('Welcome');
+
+  const bItem = noteItemById(b.page, noteId ?? '');
+  await expect(bItem).toBeVisible();
+
+  a.page.once('dialog', (dialog) => void dialog.accept());
+  const deletedAt = Date.now();
+  await a.page.getByTestId('delete-note').click();
+  await expect(bItem).toHaveCount(0, { timeout: 3_000 });
+  recordLatency(
+    'A→B delete removes the note from B list (from clicking Delete)',
+    Date.now() - deletedAt,
+  );
+
+  await a.page.getByTestId('nav-trash').click();
+  await expect(a.page.getByTestId('app')).toHaveAttribute('data-view', 'trash');
+  const trashItem = noteItemById(a.page, noteId ?? '');
+  await expect(trashItem).toBeVisible();
+  await expect(trashItem.getByTestId('note-item-title')).toHaveText('Welcome');
+
+  const restoredAt = Date.now();
+  await trashItem.getByTestId('note-item-restore').click();
+  await expect(a.page.getByTestId('app')).toHaveAttribute('data-view', 'notes');
+  await expect(noteItemById(a.page, noteId ?? '')).toBeVisible({ timeout: 3_000 });
+  await expect(bItem).toBeVisible({ timeout: 3_000 });
+  recordLatency(
+    'A→B restore visible again in both lists (from clicking Restore)',
+    Date.now() - restoredAt,
+  );
+
+  const snapshot = await restBootstrap();
+  const restored = snapshot.notes.find((note) => note.id === noteId);
+  expect(restored?.path).toBe(FIXTURE_PATHS.welcome);
+  expect(restored?.deletedAt).toBeNull();
+});
+
+test('5. offline edit survives reconnect and reaches the server', async ({ browser }) => {
+  const a = await openDevice(browser);
+  await connect(a.page);
+  await selectNote(a.page, FIXTURE_PATHS.welcome);
+  const editor = editorContent(a.page);
+  await expect(editor).toContainText('Welcome to Notes');
+
+  await a.context.setOffline(true);
+  await expect(a.page.getByTestId('status-bar')).toHaveAttribute('data-status', 'offline', {
+    timeout: 5_000,
+  });
+  await expect(a.page.getByTestId('offline-banner')).toBeVisible();
+
+  const marker = 'OFFLINE-EDIT-MARKER-5';
+  await editor.click();
+  await a.page.keyboard.press('Control+End');
+  await a.page.keyboard.type(` ${marker}`);
+  await expect(a.page.getByTestId('status-text')).toContainText('Offline · 1 pending', {
+    timeout: 5_000,
+  });
+
+  const offlineSnapshot = await restBootstrap();
+  expect(contentOf(offlineSnapshot, FIXTURE_PATHS.welcome) ?? '').not.toContain(marker);
+
+  const reconnectAt = Date.now();
+  await a.context.setOffline(false);
+  await expect(a.page.getByTestId('status-bar')).toHaveAttribute('data-status', 'live', {
+    timeout: 10_000,
+  });
+  await expect(a.page.getByTestId('offline-banner')).toHaveCount(0);
+  recordLatency('offline → reconnect → Live status', Date.now() - reconnectAt, 10_000);
+
+  const { snapshot, elapsedMs } = await waitForServer(
+    (state) => (contentOf(state, FIXTURE_PATHS.welcome) ?? '').includes(marker),
+    3_000,
+    'offline edit on the server',
+  );
+  recordLatency('offline edit readable via bootstrap REST (from status Live)', elapsedMs);
+  expect(contentOf(snapshot, FIXTURE_PATHS.welcome) ?? '').toContain(marker);
+});
+
+test('6. concurrent edits produce a conflict copy and never lose data', async ({ browser }) => {
+  const a = await openDevice(browser);
+  const b = await openDevice(browser);
+  const consoleErrors: string[] = [];
+  a.page.on('pageerror', (error) => consoleErrors.push(`pageerror: ${error.message}`));
+  a.page.on('console', (message) => {
+    if (message.type() === 'error') consoleErrors.push(`console.error: ${message.text()}`);
+  });
+
+  await connect(a.page);
+  await connect(b.page);
+
+  const originalPath = FIXTURE_PATHS.second;
+  await selectNote(a.page, originalPath);
+  await selectNote(b.page, originalPath);
+  const aEditor = editorContent(a.page);
+  const bEditor = editorContent(b.page);
+  await expect(aEditor).toContainText('Second note');
+  await expect(bEditor).toContainText('Second note');
+  await expect(a.page.getByTestId('note-workspace')).toHaveAttribute('data-note-id', /.+/);
+  expect(await a.page.getByTestId('note-workspace').getAttribute('data-note-id')).toBe(
+    await b.page.getByTestId('note-workspace').getAttribute('data-note-id'),
+  );
+
+  await a.context.setOffline(true);
+  await b.context.setOffline(true);
+  await expect(a.page.getByTestId('status-bar')).toHaveAttribute('data-status', 'offline', {
+    timeout: 5_000,
+  });
+  await expect(b.page.getByTestId('status-bar')).toHaveAttribute('data-status', 'offline', {
+    timeout: 5_000,
+  });
+
+  await aEditor.click();
+  await a.page.keyboard.press('Control+End');
+  await a.page.keyboard.type(' VERSION-A');
+  await expect(a.page.getByTestId('status-text')).toContainText('Offline · 1 pending', {
+    timeout: 5_000,
+  });
+
+  await bEditor.click();
+  await b.page.keyboard.press('Control+End');
+  await b.page.keyboard.type(' VERSION-B');
+  await expect(b.page.getByTestId('status-text')).toContainText('Offline · 1 pending', {
+    timeout: 5_000,
+  });
+
+  // B syncs first: its version becomes the server's copy.
+  await b.context.setOffline(false);
+  await expect(b.page.getByTestId('status-bar')).toHaveAttribute('data-status', 'live', {
+    timeout: 10_000,
+  });
+  await waitForServer(
+    (snapshot) => (contentOf(snapshot, originalPath) ?? '').includes('VERSION-B'),
+    3_000,
+    'B version accepted by the server',
+  );
+
+  // A comes back online and its put loses the race: the server keeps B's text and writes A's
+  // text to a conflict copy, which A surfaces in the conflict banner.
+  const aOnlineAt = Date.now();
+  await a.context.setOffline(false);
+  const banner = a.page.getByTestId('conflict-banner');
+  await expect(banner).toBeVisible({ timeout: 10_000 });
+  const conflictPath = await banner.getAttribute('data-conflict-path');
+  expect(conflictPath).toBeTruthy();
+  recordLatency('offline conflict → conflict banner visible on A', Date.now() - aOnlineAt, 10_000);
+  await expect(a.page.getByTestId('status-bar')).toHaveAttribute('data-status', 'live', {
+    timeout: 10_000,
+  });
+
+  const { snapshot, elapsedMs } = await waitForServer(
+    (state) =>
+      (contentOf(state, originalPath) ?? '').includes('VERSION-B') &&
+      (contentOf(state, conflictPath ?? '') ?? '').includes('VERSION-A'),
+    3_000,
+    'conflict copy on the server',
+  );
+  recordLatency('conflict copy readable via bootstrap REST (from banner)', elapsedMs);
+  expect(conflictPath).toMatch(/^Notes\/Second \(conflict \d{4}-\d{2}-\d{2} \d{2}-\d{2}\)\.md$/);
+  const original = snapshot.notes.find((note) => note.path === originalPath);
+  const copy = snapshot.notes.find((note) => note.path === conflictPath);
+  expect(original?.content).toContain('VERSION-B');
+  expect(original?.content).not.toContain('VERSION-A');
+  expect(copy?.content).toContain('VERSION-A');
+  expect(copy?.content).not.toContain('VERSION-B');
+  expect(copy?.id).not.toBe(original?.id);
+
+  expect(consoleErrors, `A console errors:\n${consoleErrors.join('\n')}`).toEqual([]);
+});
+
+test('7. preview renders the cached relative image, KaTeX and highlighted code', async ({
+  browser,
+}) => {
+  const a = await openDevice(browser);
+  await connect(a.page);
+  await selectNote(a.page, FIXTURE_PATHS.welcome);
+  await expect(editorContent(a.page)).toContainText('Welcome to Notes');
+  await a.page.locator('[data-mode="split"]').click();
+
+  const body = previewBody(a.page);
+  await expect(body.locator('h1')).toContainText('Welcome to Notes');
+  await expect(body.locator('table')).toBeVisible();
+  await expect(body.locator('input[type="checkbox"]').first()).toBeAttached();
+  await expect(body.locator('.katex').first()).toBeVisible({ timeout: 15_000 });
+  await expect(body.locator('pre.shiki').first()).toBeVisible({ timeout: 15_000 });
+
+  const image = body.locator('img[alt="pic"]');
+  await expect(image).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+  await expect
+    .poll(async () => image.evaluate((node) => (node as HTMLImageElement).naturalWidth), {
+      timeout: 10_000,
+    })
+    .toBeGreaterThan(0);
+  const imageFacts = await image.evaluate((node) => {
+    const img = node as HTMLImageElement;
+    return { src: img.src, naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight };
+  });
+  expect(imageFacts.src.startsWith('blob:')).toBe(true);
+  expect(imageFacts.naturalWidth).toBe(64);
+  expect(imageFacts.naturalHeight).toBe(64);
+
+  // The mermaid fence hydrates asynchronously after the markdown render.
+  await expect(body.locator('.mermaid[data-processed="true"] svg').first()).toBeVisible({
+    timeout: 30_000,
+  });
+  await a.page.screenshot({ path: '/tmp/c3-preview.png' });
+});
+
+test('8. search filters the note list and clearing restores it', async ({ browser }) => {
+  const a = await openDevice(browser);
+  await connect(a.page);
+  const items = a.page.getByTestId('note-item');
+  await expect(items.first()).toBeVisible();
+  const allCount = await items.count();
+  expect(allCount).toBeGreaterThanOrEqual(3);
+
+  const search = a.page.getByTestId('search-input');
+  await search.fill('quokka');
+  await expect(items).toHaveCount(1, { timeout: 5_000 });
+  await expect(noteItem(a.page, FIXTURE_PATHS.welcome)).toBeVisible();
+
+  await search.fill('');
+  await expect(items).toHaveCount(allCount, { timeout: 5_000 });
+});
+
+test('9. reload keeps settings, notes and the selected note', async ({ browser }) => {
+  const a = await openDevice(browser);
+  await connect(a.page);
+  await selectNote(a.page, FIXTURE_PATHS.welcome);
+  const workspace = a.page.getByTestId('note-workspace');
+  await expect(workspace).toBeVisible();
+  const noteId = await workspace.getAttribute('data-note-id');
+  expect(noteId).toBeTruthy();
+  await expect(a.page.getByTestId('note-title-input')).toHaveValue('Welcome');
+
+  await a.page.reload();
+  await expect(a.page.getByTestId('status-bar')).toHaveAttribute('data-status', 'live', {
+    timeout: 20_000,
+  });
+  await expect(a.page.getByTestId('setup-card')).toHaveCount(0);
+  await expect(a.page.getByTestId('app')).toHaveAttribute('data-view', 'notes');
+  await expect(a.page.getByTestId('note-item').first()).toBeVisible();
+  expect(await a.page.getByTestId('note-item').count()).toBeGreaterThanOrEqual(3);
+  await expect(a.page.getByTestId('note-workspace')).toHaveAttribute('data-note-id', noteId ?? '');
+  await expect(a.page.getByTestId('note-title-input')).toHaveValue('Welcome');
+});
+
+test('10. PWA manifest and icons are served', async ({ request }) => {
+  // Icons from the Vite dev server (apps/web/public).
+  for (const icon of ['pwa-256x256.png', 'pwa-512x512.png']) {
+    const response = await request.get(`/${icon}`);
+    expect(response.status(), `${icon} status`).toBe(200);
+    expect(response.headers()['content-type'], `${icon} content-type`).toContain('image/png');
+  }
+
+  // The manifest comes from the production build (vite-plugin-pwa is disabled in dev and the
+  // service worker must stay off in dev), served here by a throwaway static file server.
+  const builtManifest = JSON.parse(readFileSync(join(distDir, 'manifest.webmanifest'), 'utf8')) as {
+    name: string;
+  };
+  expect(builtManifest.name).toBe('Notes');
+  const contentTypes: Record<string, string> = {
+    '.webmanifest': 'application/manifest+json',
+    '.png': 'image/png',
+  };
+  const staticServer = createServer((req, res) => {
+    const pathname = decodeURIComponent((req.url ?? '/').split('?')[0] ?? '/');
+    const filePath = join(distDir, pathname);
+    if (!filePath.startsWith(distDir) || extname(filePath) === '') {
+      res.statusCode = 404;
+      res.end('not found');
+      return;
+    }
+    try {
+      const data = readFileSync(filePath);
+      res.statusCode = 200;
+      res.setHeader('Content-Type', contentTypes[extname(filePath)] ?? 'application/octet-stream');
+      res.end(data);
+    } catch {
+      res.statusCode = 404;
+      res.end('not found');
+    }
+  });
+  await new Promise<void>((resolveListen) => staticServer.listen(0, '127.0.0.1', resolveListen));
+  try {
+    const { port } = staticServer.address() as AddressInfo;
+    const base = `http://127.0.0.1:${port}`;
+    const manifestResponse = await fetch(`${base}/manifest.webmanifest`);
+    expect(manifestResponse.status).toBe(200);
+    expect(manifestResponse.headers.get('content-type')).toContain('application/manifest+json');
+    const manifest = (await manifestResponse.json()) as {
+      name: string;
+      display: string;
+      icons: { src: string; sizes: string; type: string }[];
+    };
+    expect(manifest.name).toBe('Notes');
+    expect(manifest.display).toBe('standalone');
+    expect(manifest.icons.map((icon) => icon.src)).toEqual(['pwa-256x256.png', 'pwa-512x512.png']);
+    for (const icon of manifest.icons) {
+      const iconResponse = await fetch(`${base}/${icon.src}`);
+      expect(iconResponse.status, `${icon.src} in build status`).toBe(200);
+      expect(iconResponse.headers.get('content-type')).toContain('image/png');
+    }
+  } finally {
+    await new Promise<void>((resolveClose, rejectClose) =>
+      staticServer.close((error) => (error ? rejectClose(error) : resolveClose())),
+    );
+  }
+});
+
+// Scenario 11 (WebSocket reconnect after a server restart) is intentionally skipped: Playwright's
+// webServer plugin owns the server process and exposes no handle to stop/restart it mid-run.
+// Reconnect after the browser going offline is covered by scenarios 5 and 6.
