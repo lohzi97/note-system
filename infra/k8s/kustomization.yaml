@@ -26,6 +26,6 @@ images:
   # Image delivery is local: import notes-server:<tag> and notes-backup:<tag>
   # into k3s (see runbooks/deploy.md) and set newTag: <tag>.
   - name: notes-server
-    newTag: v0.2.0
+    newTag: v0.3.0
   - name: notes-backup
-    newTag: v0.2.0
+    newTag: v0.3.0
