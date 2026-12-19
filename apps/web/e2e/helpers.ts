@@ -1,4 +1,5 @@
 import {
+  devices,
   expect,
   test,
   type Browser,
@@ -17,11 +18,14 @@ export interface Device {
 const openContexts: BrowserContext[] = [];
 
 /** Opens an isolated browser context (a separate device: own localStorage, IndexedDB and cookies). */
-export async function openDevice(browser: Browser): Promise<Device> {
+export async function openDevice(
+  browser: Browser,
+  viewport: { width: number; height: number } = { width: 1280, height: 900 },
+): Promise<Device> {
   const context = await browser.newContext({
     baseURL: WEB_URL,
     serviceWorkers: 'block',
-    viewport: { width: 1280, height: 900 },
+    viewport,
   });
   openContexts.push(context);
   const page = await context.newPage();
@@ -30,6 +34,37 @@ export async function openDevice(browser: Browser): Promise<Device> {
 
 export async function closeDevices(): Promise<void> {
   for (const context of openContexts.splice(0)) await context.close();
+}
+
+const MOBILE_DEVICE_OPTIONS = {
+  mobile: {
+    ...devices['Pixel 7'],
+    baseURL: WEB_URL,
+    serviceWorkers: 'block' as const,
+  },
+  'mobile-small': {
+    viewport: { width: 360, height: 800 },
+    deviceScaleFactor: 2,
+    isMobile: true,
+    hasTouch: true,
+    baseURL: WEB_URL,
+    serviceWorkers: 'block' as const,
+  },
+};
+
+/**
+ * Opens an isolated touch context matching the current mobile Playwright project (`mobile` is a
+ * Pixel 7, `mobile-small` is 360×800). Other projects fall back to the Pixel 7 profile so the
+ * tests still exercise the phone layout when run outside those projects.
+ */
+export async function openMobileDevice(browser: Browser): Promise<Device> {
+  const small = test.info().project.name === 'mobile-small';
+  const context = await browser.newContext(
+    small ? MOBILE_DEVICE_OPTIONS['mobile-small'] : MOBILE_DEVICE_OPTIONS.mobile,
+  );
+  openContexts.push(context);
+  const page = await context.newPage();
+  return { context, page };
 }
 
 /** Fills the first-run setup card with the token and waits until the sync engine reports Live. */
@@ -41,6 +76,20 @@ export async function connect(page: Page, token: string = E2E_TOKEN): Promise<vo
   await expect(page.getByTestId('status-bar')).toHaveAttribute('data-status', 'live', {
     timeout: 20_000,
   });
+}
+
+/** Mobile first-run: fills the phone setup card with the token and waits until sync reports live. */
+export async function connectMobile(page: Page, token: string = E2E_TOKEN): Promise<void> {
+  await page.goto('/');
+  await expect(page.getByTestId('setup-card')).toBeVisible();
+  await page.getByTestId('setup-token').fill(token);
+  await page.getByTestId('setup-connect').click();
+  await expect(page.getByTestId('mobile-list')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('[data-testid="mobile-sync-dot"]').first()).toHaveAttribute(
+    'data-status',
+    'live',
+    { timeout: 20_000 },
+  );
 }
 
 export function noteItem(page: Page, notePath: string): Locator {

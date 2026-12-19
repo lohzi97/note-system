@@ -1,4 +1,4 @@
-import { defineConfig } from '@playwright/test';
+import { defineConfig, devices } from '@playwright/test';
 import { DATA_DIR_METADATA_KEY, E2E_TOKEN, SERVER_URL, WEB_URL } from './e2e/constants';
 
 // Unique per run; globalTeardown removes it. Shared with workers through config metadata.
@@ -44,6 +44,29 @@ export default defineConfig({
       url: WEB_URL,
       reuseExistingServer: false,
       timeout: 120_000,
+    },
+  ],
+  projects: [
+    {
+      name: 'desktop',
+      testMatch: /notes\.spec\.ts/,
+    },
+    {
+      name: 'mobile',
+      testMatch: /mobile\.spec\.ts/,
+      use: { ...devices['Pixel 7'], channel: 'chrome', serviceWorkers: 'block' },
+    },
+    {
+      name: 'mobile-small',
+      testMatch: /mobile\.spec\.ts/,
+      use: {
+        viewport: { width: 360, height: 800 },
+        deviceScaleFactor: 2,
+        isMobile: true,
+        hasTouch: true,
+        channel: 'chrome',
+        serviceWorkers: 'block',
+      },
     },
   ],
 });
