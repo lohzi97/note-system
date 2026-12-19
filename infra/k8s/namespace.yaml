@@ -1,0 +1,8 @@
+# Dedicated namespace for the personal notes system, isolated from the other
+# workloads on the hummingfleet k3s cluster (glencourt-mc, hummingfleet, ...).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: notes
+  labels:
+    app.kubernetes.io/part-of: notes

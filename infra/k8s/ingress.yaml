@@ -1,0 +1,47 @@
+# Public path (mirrors glencourt-mc):
+#   Cloudflare edge (proxied, TLS terminated, 100 s HTTP timeout)
+#     -> origin pull over TLS (zone SSL mode: Full strict)
+#     -> ingress-nginx (class nginx) -> notes-server Service:8787
+#
+# TLS: no cert-manager annotation. notes-tls is a copy of the existing
+# Cloudflare Origin CA wildcard certificate (*.lohzi.com, valid to 2041) from
+# the glencourt-mc namespace - see runbooks/deploy.md. Origin CA certificates
+# are trusted only by Cloudflare's edge, which is correct because every
+# visitor arrives through the proxy.
+#
+# Timeouts: 95 s sits just under Cloudflare's 100 s HTTP edge timeout (same as
+# glencourt-mc). WebSockets at /ws are long-lived; Cloudflare proxies them
+# natively and the client pings every 30 s, well inside 95 s.
+#
+# proxy-body-size: asset uploads are allowed up to 25 MB by the server;
+# ingress-nginx's default of 1m would reject them, so raise it to 30m.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: notes
+  namespace: notes
+  labels:
+    app.kubernetes.io/part-of: notes
+    app.kubernetes.io/name: notes-server
+    app.kubernetes.io/component: server
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '95'
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '95'
+    nginx.ingress.kubernetes.io/proxy-body-size: '30m'
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - notes.lohzi.com
+      secretName: notes-tls
+  rules:
+    - host: notes.lohzi.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: notes-server
+                port:
+                  number: 8787

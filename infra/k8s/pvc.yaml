@@ -1,0 +1,27 @@
+# The vault, SQLite index and revision blobs live on one Hetzner Cloud Volume
+# (same StorageClass as glencourt-mc's main data PVC). The cluster has two
+# default StorageClasses (hcloud-volumes and local-path), so the class is set
+# explicitly.
+#
+# hcloud-volumes is node-independent (a replacement node can re-attach it),
+# but Hetzner server backups do NOT cover volumes - the nightly restic backup
+# sidecar in the notes-server pod (deployment.yaml) is the actual backup.
+# ReadWriteOnce is enough: the volume is a block device that can only be
+# mounted by one pod, and the server and backup containers share this pod
+# (the backup mounts it read-only).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: notes-data
+  namespace: notes
+  labels:
+    app.kubernetes.io/part-of: notes
+    app.kubernetes.io/name: notes-server
+    app.kubernetes.io/component: storage
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: hcloud-volumes
+  resources:
+    requests:
+      storage: 10Gi

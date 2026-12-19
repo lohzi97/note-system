@@ -1,0 +1,10 @@
+# The server image is built with the repo root as context:
+#   docker build -f apps/server/Dockerfile .
+# Docker therefore applies the ROOT .dockerignore, not this file. This file
+# only guards the package directory if it is ever used as a build context.
+node_modules
+dist
+coverage
+*.log
+.env
+.env.*

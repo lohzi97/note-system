@@ -1,0 +1,19 @@
+# Build context is the repo root (docker build -f apps/server/Dockerfile .).
+# Private data (.tmp/ holds the Notion export) and local secrets must never
+# reach an image layer.
+.tmp
+.tmp/**
+.git
+.github
+**/node_modules
+**/dist
+apps/web/src-tauri/target
+apps/web/src-tauri/gen
+coverage
+playwright-report
+test-results
+*.log
+.env
+.env.*
+.DS_Store
+Thumbs.db

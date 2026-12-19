@@ -1,0 +1,142 @@
+# Notes server: one pod with two containers:
+#   - server: the Hono + ws sync server (single SQLite writer, serves the PWA)
+#   - backup: long-running restic/git sidecar (backup-loop.sh) that runs the
+#     nightly backup at 03:00 Asia/Kuala_Lumpur and mounts the same PVC read-only
+#
+# The backup must live in this pod: the hcloud-volumes PVC is a block device
+# that cannot be mounted by a second pod while this one holds it (a separate
+# CronJob pod fails with "mount ... Resource busy"). Same pod = same attach.
+#
+# The Deployment runs exactly 1 replica and strategy Recreate guarantees the
+# old pod is gone before the new one starts; any pod template change (including
+# an image tag bump) therefore restarts both containers with brief downtime.
+#
+# Image delivery mirrors glencourt-mc: local build + `k3s ctr images import`.
+# Both image tags are managed by the kustomize `images:` transformer in
+# kustomization.yaml.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: notes-server
+  namespace: notes
+  labels:
+    app.kubernetes.io/part-of: notes
+    app.kubernetes.io/name: notes-server
+    app.kubernetes.io/component: server
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      app: notes-server
+  template:
+    metadata:
+      labels:
+        app: notes-server
+        app.kubernetes.io/part-of: notes
+        app.kubernetes.io/name: notes-server
+        app.kubernetes.io/component: server
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        # hcloud-csi supports fsGroup (fsGroupPolicy: File), so the PVC is
+        # owned by gid 1000 and the non-root node user can write to /data.
+        fsGroup: 1000
+      containers:
+        - name: server
+          image: notes-server:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8787
+          envFrom:
+            - secretRef:
+                name: notes-env
+          env:
+            - name: NOTES_DATA_DIR
+              value: /data
+            - name: NOTES_STATIC_DIR
+              value: /app/public
+            - name: PORT
+              value: '8787'
+            - name: LOG_LEVEL
+              value: info
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ['ALL']
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+        - name: backup
+          image: notes-backup:latest
+          imagePullPolicy: IfNotPresent
+          command: ['/usr/local/bin/backup-loop.sh']
+          envFrom:
+            - secretRef:
+                name: notes-env
+          env:
+            - name: HOME
+              value: /tmp/home
+            - name: RESTIC_CACHE_DIR
+              value: /tmp/restic-cache
+            - name: BACKUP_AT
+              value: '03:00'
+            - name: BACKUP_TZ
+              value: Asia/Kuala_Lumpur
+            - name: LOG_LEVEL
+              value: info
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 256Mi
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ['ALL']
+          volumeMounts:
+            - name: data
+              mountPath: /data
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: notes-data
+        - name: tmp
+          emptyDir: {}

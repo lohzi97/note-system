@@ -1,0 +1,76 @@
+# Network isolation for the notes namespace.
+#
+# - Default-deny all ingress and egress for every pod in the namespace.
+# - The server pod (including its backup sidecar, which shares the pod's
+#   labels) only accepts traffic on 8787 from the ingress-nginx controller
+#   pods. Its egress: DNS, TCP 443 (object-storage HTTPS, GitHub, Healthchecks)
+#   and TCP 22 (SFTP to the home server, git over SSH).
+# - There is no separate backup pod: the backup runs as a sidecar in the
+#   server pod (hcloud volumes cannot be mounted by a second pod).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: notes
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: notes-server-ingress
+  namespace: notes
+spec:
+  podSelector:
+    matchLabels:
+      app: notes-server
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: controller
+      ports:
+        - protocol: TCP
+          port: 8787
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: notes-server-egress
+  namespace: notes
+spec:
+  podSelector:
+    matchLabels:
+      app: notes-server
+  policyTypes:
+    - Egress
+  egress:
+    # DNS (CoreDNS in kube-system).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # HTTPS: object-storage restic repo, GitHub (git push / HTTPS), Healthchecks.
+    - ports:
+        - protocol: TCP
+          port: 443
+    # SSH: home-server restic repo over SFTP, GitHub over SSH.
+    - ports:
+        - protocol: TCP
+          port: 22
