@@ -1,0 +1,8 @@
+packages:
+  - apps/*
+  - packages/*
+  - tools/*
+
+# pnpm 11 fails `install` when a dependency's build script is not approved.
+allowBuilds:
+  esbuild: true

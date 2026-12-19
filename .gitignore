@@ -1,0 +1,29 @@
+# Never commit local/private data (Notion exports, secrets)
+.tmp/
+.env
+.env.*
+!.env.example
+
+# Dependencies & build output
+node_modules/
+dist/
+coverage/
+playwright-report/
+test-results/
+*.tsbuildinfo
+
+# Rust / Tauri
+apps/web/src-tauri/target/
+apps/web/src-tauri/gen/schemas/
+
+# Tooling caches
+.turbo/
+.eslintcache
+.pnpm-store/
+.pnpm-cache/
+.pnpm-state/
+*.log
+
+# OS
+.DS_Store
+Thumbs.db
