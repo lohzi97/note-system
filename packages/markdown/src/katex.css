@@ -1,0 +1,2 @@
+/* KaTeX stylesheet, re-exported so clients do not need a direct katex dependency. */
+@import 'katex/dist/katex.min.css';
