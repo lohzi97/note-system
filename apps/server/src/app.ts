@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { Hono } from 'hono';
+import { cors } from 'hono/cors';
 import { HealthResponse } from '@notes/protocol';
 import { bearerToken, tokensEqual } from './auth';
 import type { Logger } from './logger';
@@ -9,6 +10,16 @@ import { createStaticHandler } from './static';
 import { isInlineMimeType, mimeForPath } from './mime';
 
 export const VERSION = '0.0.0';
+
+// Tauri (Android/Windows: http://tauri.localhost, Linux/macOS: tauri://localhost) and Capacitor
+// webviews call the API cross-origin. Only these origins are reflected; anything else gets no
+// Access-Control-Allow-Origin header (never `*`).
+const CORS_ALLOWED_ORIGINS = new Set([
+  'tauri://localhost',
+  'http://tauri.localhost',
+  'https://tauri.localhost',
+  'capacitor://localhost',
+]);
 
 export interface AppDependencies {
   service: NotesService;
@@ -49,6 +60,19 @@ export function createApp(deps: AppDependencies): Hono {
     const ready = service.isReady();
     return c.json({ ready }, ready ? 200 : 503);
   });
+
+  // CORS must run before auth: preflight OPTIONS requests carry no Authorization header.
+  app.use(
+    '/api/*',
+    cors({
+      origin: (origin) => (CORS_ALLOWED_ORIGINS.has(origin) ? origin : undefined),
+      allowMethods: ['GET', 'POST', 'OPTIONS'],
+      allowHeaders: ['Authorization', 'Content-Type'],
+      exposeHeaders: ['Content-Disposition', 'Content-Length'],
+      maxAge: 86400,
+      credentials: false,
+    }),
+  );
 
   // Everything under /api requires the personal bearer token.
   app.use('/api/*', async (c, next) => {
