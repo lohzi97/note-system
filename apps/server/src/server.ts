@@ -36,6 +36,7 @@ export async function createServer(options: CreateServerOptions): Promise<NotesS
   mkdirSync(join(dataDir, 'vault'), { recursive: true });
   mkdirSync(join(dataDir, 'db'), { recursive: true });
   mkdirSync(join(dataDir, 'blobs'), { recursive: true });
+  mkdirSync(join(dataDir, 'updates'), { recursive: true });
 
   const logger = options.logger ?? createLogger({ level: 'silent', pretty: false });
   const staticDir = options.staticDir === undefined ? undefined : resolve(options.staticDir);
@@ -63,6 +64,7 @@ export async function createServer(options: CreateServerOptions): Promise<NotesS
     token: options.token,
     logger,
     ...(staticDir === undefined ? {} : { staticDir }),
+    updatesDir: join(dataDir, 'updates'),
   });
 
   const hostname = options.hostname ?? '127.0.0.1';

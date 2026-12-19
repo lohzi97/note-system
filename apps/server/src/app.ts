@@ -6,7 +6,7 @@ import { bearerToken, tokensEqual } from './auth';
 import type { Logger } from './logger';
 import { MAX_ASSET_BYTES, type NotesService } from './notes-service';
 import type { WsHub } from './ws';
-import { createStaticHandler } from './static';
+import { createStaticHandler, createUpdatesHandler } from './static';
 import { isInlineMimeType, mimeForPath } from './mime';
 
 export const VERSION = '0.0.0';
@@ -27,6 +27,8 @@ export interface AppDependencies {
   token: string;
   logger: Logger;
   staticDir?: string;
+  /** Directory served at `/updates/*` (the Tauri updater feed); defaults to no feed. */
+  updatesDir?: string;
 }
 
 function copyBytes(data: Uint8Array) {
@@ -48,6 +50,7 @@ export function createApp(deps: AppDependencies): Hono {
   const app = new Hono();
   const { service, hub, token, logger } = deps;
   const staticHandler = createStaticHandler(deps.staticDir);
+  const updatesHandler = createUpdatesHandler(deps.updatesDir);
   const healthBody = () => HealthResponse.parse({ status: 'ok', version: VERSION });
 
   app.onError((error, c) => {
@@ -82,6 +85,10 @@ export function createApp(deps: AppDependencies): Hono {
     }
     await next();
   });
+
+  // The updater feed is public: the Tauri updater downloads it without credentials, and it is
+  // deliberately registered before the `/api/*` middleware pair (which never matches this path).
+  app.on(['GET', 'HEAD'], '/updates/*', (c) => updatesHandler(c));
 
   app.get('/api/v1/health', (c) => c.json(healthBody()));
 
@@ -179,7 +186,9 @@ export function createApp(deps: AppDependencies): Hono {
       pathname.startsWith('/api/') ||
       pathname === '/ws' ||
       pathname === '/healthz' ||
-      pathname === '/readyz'
+      pathname === '/readyz' ||
+      pathname === '/updates' ||
+      pathname.startsWith('/updates/')
     ) {
       return c.json({ error: 'not found' }, 404);
     }
