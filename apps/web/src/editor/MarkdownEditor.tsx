@@ -1,0 +1,416 @@
+import {
+  autocompletion,
+  closeBrackets,
+  closeBracketsKeymap,
+  type Completion,
+  type CompletionContext,
+  type CompletionSource,
+} from '@codemirror/autocomplete';
+import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
+import { insertNewlineContinueMarkup, markdown } from '@codemirror/lang-markdown';
+import {
+  HighlightStyle,
+  bracketMatching,
+  defaultHighlightStyle,
+  syntaxHighlighting,
+} from '@codemirror/language';
+import { searchKeymap } from '@codemirror/search';
+import { Compartment, EditorState, Transaction, type Extension } from '@codemirror/state';
+import {
+  EditorView,
+  drawSelection,
+  dropCursor,
+  keymap,
+  placeholder as placeholderExtension,
+} from '@codemirror/view';
+import { tags } from '@lezer/highlight';
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { attachFileHandlers, uploadsExtension } from '../attachments';
+import {
+  indentList,
+  insertLinkCommand,
+  outdentList,
+  setHeading1,
+  setHeading2,
+  setHeading3,
+  toggleBold,
+  toggleInlineCode,
+  toggleItalic,
+} from './commands';
+import {
+  EMPTY_TOOLBAR_STATE,
+  EditorToolbar,
+  computeToolbarState,
+  sameToolbarState,
+  type EditorToolbarState,
+} from './EditorToolbar';
+import './editor.css';
+
+export interface MarkdownEditorHandle {
+  focus: () => void;
+  /** Current scroll position as a fraction (0..1) of the editor's scroll range. */
+  getScrollFraction: () => number;
+}
+
+export interface MarkdownEditorProps {
+  value: string;
+  onChange: (next: string) => void;
+  readOnly?: boolean;
+  placeholder?: string;
+  autoFocus?: boolean;
+  documentKey?: string;
+  onSave?: () => void;
+  uploadAsset?: (file: File) => Promise<string | null>;
+  className?: string;
+  hideToolbar?: boolean;
+  onScrollFraction?: (fraction: number) => void;
+}
+
+const MONO_FONT =
+  'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace';
+
+const readOnlyCompartment = new Compartment();
+const placeholderCompartment = new Compartment();
+
+function readOnlyExtensions(readOnly: boolean): Extension {
+  return [EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly)];
+}
+
+function scrollFraction(element: HTMLElement): number {
+  const max = element.scrollHeight - element.clientHeight;
+  if (max <= 0) return 0;
+  return Math.min(1, Math.max(0, element.scrollTop / max));
+}
+
+const markdownHighlightStyle = HighlightStyle.define([
+  { tag: tags.heading1, fontWeight: '700', fontSize: '1.5em' },
+  { tag: tags.heading2, fontWeight: '700', fontSize: '1.28em' },
+  { tag: tags.heading3, fontWeight: '600', fontSize: '1.14em' },
+  { tag: [tags.heading4, tags.heading5, tags.heading6], fontWeight: '600' },
+  { tag: tags.strong, fontWeight: '700' },
+  { tag: tags.emphasis, fontStyle: 'italic' },
+  { tag: tags.strikethrough, textDecoration: 'line-through' },
+  { tag: tags.link, color: '#1d4ed8' },
+  { tag: tags.url, color: '#1d4ed8', textDecoration: 'underline' },
+  { tag: tags.monospace, color: '#b91c1c', fontFamily: MONO_FONT },
+  { tag: tags.quote, color: '#4b5563' },
+  { tag: [tags.processingInstruction, tags.contentSeparator, tags.meta], color: '#94a3b8' },
+  { tag: tags.labelName, color: '#0f766e' },
+  { tag: tags.comment, color: '#6b7280', fontStyle: 'italic' },
+]);
+
+const editorTheme = EditorView.theme({
+  '&': {
+    height: '100%',
+    color: '#1f2937',
+    backgroundColor: '#ffffff',
+  },
+  '&.cm-focused': { outline: 'none' },
+  '.cm-scroller': {
+    fontFamily: MONO_FONT,
+    lineHeight: '1.6',
+    overflow: 'auto',
+  },
+  '.cm-content': {
+    padding: '18px 22px',
+    maxWidth: 'none',
+    caretColor: '#0f172a',
+  },
+  '.cm-line': { padding: '0 2px' },
+  '.cm-activeLine': { backgroundColor: 'rgba(15, 23, 42, 0.035)' },
+  '.cm-cursor, .cm-dropCursor': { borderLeftColor: '#0f172a', borderLeftWidth: '2px' },
+  '.cm-selectionBackground': { backgroundColor: '#dbeafe' },
+  '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': {
+    backgroundColor: '#bfdbfe',
+  },
+  '.cm-placeholder': { color: '#9ca3af' },
+  '.cm-tooltip': { border: '1px solid #e2e8f0', backgroundColor: '#ffffff' },
+  '.cm-tooltip-autocomplete > ul > li[aria-selected]': {
+    backgroundColor: '#eff6ff',
+    color: '#0f172a',
+  },
+});
+
+interface MarkdownSnippet {
+  label: string;
+  detail: string;
+  insert: string;
+  /** Where the cursor lands inside `insert`; defaults to the end. */
+  cursorOffset?: number;
+}
+
+const SNIPPETS: readonly MarkdownSnippet[] = [
+  { label: '- [ ] ', detail: 'Task list item', insert: '- [ ] ' },
+  { label: '```ts', detail: 'TypeScript code fence', insert: '```ts\n\n```', cursorOffset: 6 },
+  { label: '$$', detail: 'Display math block', insert: '$$\n\n$$', cursorOffset: 3 },
+  {
+    label: '| col | col |',
+    detail: 'Two-column table',
+    insert: '| col | col |\n| --- | --- |\n|  |  |',
+    cursorOffset: 2,
+  },
+];
+
+const snippetByLabel = new Map(SNIPPETS.map((snippet) => [snippet.label, snippet]));
+
+function applySnippet(view: EditorView, completion: Completion, from: number, to: number): void {
+  const snippet = snippetByLabel.get(completion.label);
+  if (!snippet) return;
+  view.dispatch({
+    changes: { from, to, insert: snippet.insert },
+    selection: { anchor: from + (snippet.cursorOffset ?? snippet.insert.length) },
+    userEvent: 'input.complete',
+  });
+}
+
+const markdownCompletionSource: CompletionSource = (context: CompletionContext) => {
+  const typed = context.matchBefore(/[^\s]*/);
+  if (!typed || (typed.from === typed.to && !context.explicit)) return null;
+  return {
+    from: typed.from,
+    options: SNIPPETS.map((snippet) => ({
+      label: snippet.label,
+      detail: snippet.detail,
+      type: 'text',
+      apply: applySnippet,
+    })),
+  };
+};
+
+interface TextChange {
+  from: number;
+  to: number;
+  insert: string;
+}
+
+/**
+ * Smallest single replacement turning `oldText` into `newText`: strip the common
+ * prefix and suffix. CodeMirror maps the existing selection through the change, so the
+ * cursor stays put when the external edit happens elsewhere in the document; a cursor
+ * inside the replaced range collapses to the end of the inserted text. External
+ * replacements are kept out of the undo history so undo cannot resurrect another
+ * document's contents.
+ */
+function diffChange(oldText: string, newText: string): TextChange | null {
+  if (oldText === newText) return null;
+  const minLength = Math.min(oldText.length, newText.length);
+  let start = 0;
+  while (start < minLength && oldText.charCodeAt(start) === newText.charCodeAt(start)) {
+    start += 1;
+  }
+  let oldEnd = oldText.length;
+  let newEnd = newText.length;
+  while (
+    oldEnd > start &&
+    newEnd > start &&
+    oldText.charCodeAt(oldEnd - 1) === newText.charCodeAt(newEnd - 1)
+  ) {
+    oldEnd -= 1;
+    newEnd -= 1;
+  }
+  return { from: start, to: oldEnd, insert: newText.slice(start, newEnd) };
+}
+
+export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(
+  function MarkdownEditor(
+    {
+      value,
+      onChange,
+      readOnly = false,
+      placeholder,
+      autoFocus = false,
+      documentKey,
+      onSave,
+      uploadAsset,
+      className,
+      hideToolbar = false,
+      onScrollFraction,
+    },
+    ref,
+  ) {
+    const containerRef = useRef<HTMLDivElement>(null);
+    const viewRef = useRef<EditorView | null>(null);
+    const onChangeRef = useRef(onChange);
+    const onSaveRef = useRef(onSave);
+    const uploadAssetRef = useRef(uploadAsset);
+    const onScrollFractionRef = useRef(onScrollFraction);
+    const applyingExternalRef = useRef(false);
+    const valueRef = useRef(value);
+    const readOnlyRef = useRef(readOnly);
+    const placeholderRef = useRef(placeholder);
+    const autoFocusRef = useRef(autoFocus);
+    const activeRef = useRef<EditorToolbarState>(EMPTY_TOOLBAR_STATE);
+    const applyActiveRef = useRef<(state: EditorState) => void>(() => {});
+    const [view, setView] = useState<EditorView | null>(null);
+    const [active, setActive] = useState<EditorToolbarState>(EMPTY_TOOLBAR_STATE);
+
+    onChangeRef.current = onChange;
+    onSaveRef.current = onSave;
+    uploadAssetRef.current = uploadAsset;
+    onScrollFractionRef.current = onScrollFraction;
+    valueRef.current = value;
+    readOnlyRef.current = readOnly;
+    placeholderRef.current = placeholder;
+    autoFocusRef.current = autoFocus;
+    applyActiveRef.current = (state) => {
+      const next = computeToolbarState(state);
+      if (sameToolbarState(activeRef.current, next)) return;
+      activeRef.current = next;
+      setActive(next);
+    };
+
+    useImperativeHandle(
+      ref,
+      () => ({
+        focus: () => {
+          viewRef.current?.focus();
+        },
+        getScrollFraction: () => {
+          const current = viewRef.current;
+          return current ? scrollFraction(current.scrollDOM) : 0;
+        },
+      }),
+      [],
+    );
+
+    // The view is created once per document: changing `documentKey` destroys it and
+    // builds a fresh EditorState, so undo history and cursor never leak between
+    // notes. Other prop changes are applied through compartments/transactions below
+    // so the instance survives re-renders.
+    useEffect(() => {
+      const container = containerRef.current;
+      if (!container) return;
+      const view = new EditorView({
+        parent: container,
+        state: EditorState.create({
+          doc: valueRef.current,
+          extensions: [
+            history(),
+            drawSelection(),
+            dropCursor(),
+            markdown(),
+            EditorView.lineWrapping,
+            EditorState.tabSize.of(2),
+            bracketMatching(),
+            closeBrackets(),
+            autocompletion({ override: [markdownCompletionSource], icons: false }),
+            uploadsExtension,
+            keymap.of([
+              { key: 'Mod-b', run: toggleBold },
+              { key: 'Mod-i', run: toggleItalic },
+              { key: 'Mod-k', run: insertLinkCommand },
+              { key: 'Mod-Shift-`', run: toggleInlineCode },
+              { key: 'Mod-Alt-1', run: setHeading1 },
+              { key: 'Mod-Alt-2', run: setHeading2 },
+              { key: 'Mod-Alt-3', run: setHeading3 },
+              // `markdown()` already adds markdownKeymap (Enter continues lists and task
+              // lists, Backspace removes markup); Enter is bound explicitly too so the
+              // behaviour does not depend on that default.
+              { key: 'Enter', run: insertNewlineContinueMarkup },
+              { key: 'Tab', run: indentList },
+              { key: 'Shift-Tab', run: outdentList },
+              {
+                key: 'Mod-s',
+                preventDefault: true,
+                run: () => {
+                  onSaveRef.current?.();
+                  return true;
+                },
+              },
+              ...closeBracketsKeymap,
+              ...defaultKeymap,
+              ...historyKeymap,
+              ...searchKeymap,
+            ]),
+            syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+            syntaxHighlighting(markdownHighlightStyle),
+            readOnlyCompartment.of(readOnlyExtensions(readOnlyRef.current)),
+            placeholderCompartment.of(
+              placeholderRef.current ? placeholderExtension(placeholderRef.current) : [],
+            ),
+            EditorView.updateListener.of((update) => {
+              if (update.docChanged && !applyingExternalRef.current) {
+                onChangeRef.current(update.state.doc.toString());
+              }
+              if (update.docChanged || update.selectionSet) {
+                applyActiveRef.current(update.state);
+              }
+            }),
+            EditorView.contentAttributes.of({
+              'aria-label': 'Markdown editor',
+              spellcheck: 'true',
+            }),
+            editorTheme,
+          ],
+        }),
+      });
+      viewRef.current = view;
+      setView(view);
+      const initialActive = computeToolbarState(view.state);
+      activeRef.current = initialActive;
+      setActive(initialActive);
+      if (autoFocusRef.current) view.focus();
+
+      const detachFiles = attachFileHandlers(view, () => uploadAssetRef.current);
+      const scroller = view.scrollDOM;
+      const handleScroll = () => {
+        onScrollFractionRef.current?.(scrollFraction(scroller));
+      };
+      scroller.addEventListener('scroll', handleScroll, { passive: true });
+
+      return () => {
+        detachFiles();
+        scroller.removeEventListener('scroll', handleScroll);
+        view.destroy();
+        if (viewRef.current === view) viewRef.current = null;
+        setView(null);
+      };
+    }, [documentKey]);
+
+    useEffect(() => {
+      const view = viewRef.current;
+      if (!view) return;
+      const change = diffChange(view.state.doc.toString(), value);
+      if (!change) return;
+      // The flag keeps this programmatic replacement from echoing back through onChange;
+      // dispatch runs update listeners synchronously, so the flag covers the whole update.
+      applyingExternalRef.current = true;
+      try {
+        view.dispatch({
+          changes: change,
+          annotations: Transaction.addToHistory.of(false),
+          userEvent: 'external',
+        });
+      } finally {
+        applyingExternalRef.current = false;
+      }
+    }, [value]);
+
+    useEffect(() => {
+      const view = viewRef.current;
+      if (!view) return;
+      view.dispatch({ effects: readOnlyCompartment.reconfigure(readOnlyExtensions(readOnly)) });
+    }, [readOnly]);
+
+    useEffect(() => {
+      const view = viewRef.current;
+      if (!view) return;
+      view.dispatch({
+        effects: placeholderCompartment.reconfigure(
+          placeholder ? placeholderExtension(placeholder) : [],
+        ),
+      });
+    }, [placeholder]);
+
+    const rootClassName = `markdown-editor flex h-full min-h-0 w-full min-w-0 flex-col${
+      className ? ` ${className}` : ''
+    }`;
+
+    return (
+      <div className={rootClassName}>
+        {!hideToolbar && <EditorToolbar view={view} active={active} disabled={readOnly} />}
+        <div ref={containerRef} className="min-h-0 min-w-0 flex-1 overflow-hidden" />
+      </div>
+    );
+  },
+);
