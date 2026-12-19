@@ -8,6 +8,7 @@
     "fs:default",
     "dialog:default",
     "opener:default",
+    "theme:default",
     {
       "identifier": "fs:allow-read-text-file",
       "allow": [{ "path": "$HOME/Notes" }, { "path": "$HOME/Notes/**" }]

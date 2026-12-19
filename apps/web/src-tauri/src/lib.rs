@@ -205,6 +205,54 @@ mod tray {
     }
 }
 
+/// Lets the web app tell the Android shell which theme is resolved so the window background
+/// behind the system bars and the status/navigation bar icon colours match it. The activity
+/// theme only follows the OS DayNight mode, which disagrees when the user picks Light or Dark
+/// in-app. A no-op on desktop (and iOS, where no native theme plugin is registered).
+mod theme {
+    use tauri::plugin::{Builder, TauriPlugin};
+    use tauri::Wry;
+
+    #[cfg(target_os = "android")]
+    use tauri::plugin::PluginHandle;
+    #[cfg(target_os = "android")]
+    use tauri::{Manager, State};
+
+    #[cfg(target_os = "android")]
+    struct ThemeHandle(PluginHandle<Wry>);
+
+    #[cfg(target_os = "android")]
+    #[tauri::command]
+    fn set_dark(handle: State<'_, ThemeHandle>, dark: bool) -> Result<(), String> {
+        handle
+            .0
+            .run_mobile_plugin::<serde_json::Value>("setDark", serde_json::json!({ "dark": dark }))
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[tauri::command]
+    fn set_dark(dark: bool) -> Result<(), String> {
+        let _ = dark;
+        Ok(())
+    }
+
+    pub fn plugin() -> TauriPlugin<Wry> {
+        Builder::<Wry>::new("theme")
+            .setup(|_app, _api| {
+                #[cfg(target_os = "android")]
+                {
+                    let handle = _api.register_android_plugin("com.lohzi.notes", "ThemePlugin")?;
+                    _app.manage(ThemeHandle(handle));
+                }
+                Ok(())
+            })
+            .invoke_handler(tauri::generate_handler![set_dark])
+            .build()
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(desktop)]
@@ -220,6 +268,7 @@ pub fn run() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
         ))
+        .plugin(theme::plugin())
         .setup(|app| {
             if let Err(error) = tray::setup(app) {
                 eprintln!("[tray] setup failed: {error}");
@@ -255,6 +304,7 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(theme::plugin())
         .invoke_handler(tauri::generate_handler![
             keychain_available,
             keychain_load,

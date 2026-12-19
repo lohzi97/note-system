@@ -1,4 +1,6 @@
 import { create } from 'zustand';
+import { invoke } from '../tauri/invoke';
+import { isTauri } from '../tauri/is-tauri';
 
 export type ThemePreference = 'system' | 'light' | 'dark';
 export type ResolvedTheme = 'light' | 'dark';
@@ -53,7 +55,19 @@ function resolveTheme(preference: ThemePreference): ResolvedTheme {
   return preference;
 }
 
+/**
+ * Tells the native shell (Android) which theme is resolved so the window background behind the
+ * system bars and the status/navigation bar icons match the in-app choice; the activity theme
+ * only follows the OS DayNight mode. A no-op in the browser/PWA and on desktop, and a shell
+ * whose plugin is unavailable simply ignores the rejected command.
+ */
+function syncNativeTheme(resolvedTheme: ResolvedTheme): void {
+  if (!isTauri()) return;
+  void invoke('plugin:theme|set_dark', { dark: resolvedTheme === 'dark' }).catch(() => undefined);
+}
+
 function applyTheme(resolvedTheme: ResolvedTheme): void {
+  syncNativeTheme(resolvedTheme);
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
   root.dataset.theme = resolvedTheme;

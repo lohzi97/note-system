@@ -9,6 +9,8 @@ export interface TauriCommands {
   keychain_clear: { args: undefined; result: null };
   set_tray_status: { args: { text: string }; result: null };
   set_close_to_tray: { args: { enabled: boolean }; result: null };
+  /** Plugin command (src-tauri/src/lib.rs `theme`): Android window/system-bar colours; desktop no-op. */
+  'plugin:theme|set_dark': { args: { dark: boolean }; result: null };
 }
 
 export type CommandName = keyof TauriCommands;
