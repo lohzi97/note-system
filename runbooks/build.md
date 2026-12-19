@@ -36,6 +36,27 @@ Desktop artifacts land under `apps/web/src-tauri/target/release/bundle/` (or
 `target/debug/bundle/` with `--debug`). Android artifacts live in the Gradle output tree under
 `apps/web/src-tauri/gen/android/app/build/outputs/` — see the Android section.
 
+## Updater signing (desktop releases)
+
+The desktop apps update themselves from `https://notes.lohzi.com/updates/latest.json`; the full
+release flow is in `runbooks/release.md`. Export the signing key before `tauri build`, or the
+build produces no `.sig` / updater archives and cannot be published:
+
+```bash
+export TAURI_SIGNING_PRIVATE_KEY="$HOME/.android/notes/notes-updater.key"  # path or key contents
+export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""                               # empty for the current key
+```
+
+The private key never lives in the repo (back it up - the committed public key in
+`apps/web/src-tauri/tauri.conf.json` -> `plugins.updater.pubkey` only accepts updates signed by
+it). With `bundle.createUpdaterArtifacts` enabled, signing adds `.sig` files next to the
+bundles: Linux `bundle/appimage/*.AppImage` + `.AppImage.sig` and `bundle/deb/*.deb` + `.deb.sig`
+(Tauri CLI 2.13 signs the raw AppImage; older CLIs emitted `*.AppImage.tar.gz` + `.sig`, which
+the publish script also accepts), macOS `bundle/macos/*.app.tar.gz` + `.sig`, Windows
+`bundle/nsis/*.exe` + `.sig` (and `bundle/msi/*.msi` + `.sig`). Unsigned builds still compile
+and run; they just cannot be served through the updater. Publish with
+`scripts/publish-updates.sh` (`--dry-run` first, then `--push`).
+
 ## Linux
 
 Tauri native prerequisites (Ubuntu 24.04; WebKitGTK 4.1), plus `libdbus-1-dev` for the keyring
