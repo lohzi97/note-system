@@ -7,6 +7,9 @@
       content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
     />
     <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#f8fafc" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#09090b" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f8fafc" data-theme-color="dynamic" />
     <title>Notes</title>
     <script>
       // Resolve the theme before first paint so the app never flashes the wrong palette.
@@ -22,6 +25,10 @@
           var theme = dark ? 'dark' : 'light';
           document.documentElement.setAttribute('data-theme', theme);
           document.documentElement.style.colorScheme = theme;
+          var themeMeta = document.querySelector('meta[name="theme-color"][data-theme-color]');
+          if (themeMeta) {
+            themeMeta.setAttribute('content', theme === 'dark' ? '#09090b' : '#f8fafc');
+          }
         } catch (error) {
           document.documentElement.setAttribute('data-theme', 'light');
         }

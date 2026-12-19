@@ -5,6 +5,11 @@ export type ResolvedTheme = 'light' | 'dark';
 
 export const THEME_STORAGE_KEY = 'notes.theme';
 export const SYSTEM_THEME_QUERY = '(prefers-color-scheme: dark)';
+/** Browser chrome colours per resolved theme; keep in sync with the metas in index.html. */
+export const THEME_COLORS: Record<ResolvedTheme, string> = {
+  light: '#f8fafc',
+  dark: '#09090b',
+};
 
 export interface ThemeState {
   /** What the user picked; persisted in localStorage. */
@@ -53,6 +58,12 @@ function applyTheme(resolvedTheme: ResolvedTheme): void {
   const root = document.documentElement;
   root.dataset.theme = resolvedTheme;
   root.style.colorScheme = resolvedTheme;
+  // The media-scoped metas in index.html cover the OS preference; this dynamic one follows an
+  // explicit System/Light/Dark choice in Settings.
+  const meta = document.querySelector<HTMLMetaElement>(
+    'meta[name="theme-color"][data-theme-color]',
+  );
+  if (meta) meta.content = THEME_COLORS[resolvedTheme];
 }
 
 export const useThemeStore = create<ThemeState>((set) => ({

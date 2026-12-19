@@ -9,6 +9,8 @@ import {
   Sidebar,
   StatusBar,
 } from './shell';
+import { MobileShell } from './shell/mobile/MobileShell';
+import { useIsMobile } from './shell/use-media-query';
 import { useAppContext } from './state';
 import { UpdateBanner, startUpdateChecker } from './tauri';
 
@@ -18,8 +20,25 @@ export function App() {
   const view = useNotesStore((state) => state.view);
   const summaries = useNotesStore((state) => state.summaries);
   const ready = useNotesStore((state) => state.ready);
+  const isMobile = useIsMobile();
 
   useEffect(() => startUpdateChecker(), []);
+
+  if (isMobile) {
+    if (ready && !configured && summaries.length === 0) {
+      return (
+        <div
+          data-testid="app"
+          data-view="setup"
+          data-mobile="true"
+          className="flex h-dvh flex-col overflow-hidden bg-app text-fg"
+        >
+          <SetupCard mobile />
+        </div>
+      );
+    }
+    return <MobileShell />;
+  }
 
   if (view === 'settings') {
     return (

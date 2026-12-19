@@ -252,6 +252,23 @@ async function waitFor(check: () => boolean, attempts = 100): Promise<void> {
   }
 }
 
+function mockMatchMedia(mobile: boolean): void {
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    writable: true,
+    value: (query: string) => ({
+      matches: mobile && query.includes('max-width: 767px'),
+      media: query,
+      onchange: null,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      dispatchEvent: () => false,
+    }),
+  });
+}
+
 describe('App', () => {
   let container: HTMLDivElement;
   let root: Root;
@@ -263,6 +280,7 @@ describe('App', () => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     Reflect.deleteProperty(window, '__TAURI_INTERNALS__');
     window.localStorage.clear();
+    window.history.replaceState(null, '');
     useSettingsStore.setState({
       serverUrl: defaultServerUrl(),
       token: '',
@@ -298,6 +316,8 @@ describe('App', () => {
     container.remove();
     Reflect.deleteProperty(window, '__TAURI_INTERNALS__');
     await db.delete();
+    Reflect.deleteProperty(window, 'matchMedia');
+    window.history.replaceState(null, '');
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
@@ -815,5 +835,307 @@ describe('App', () => {
       'Downloading v0.3.0… 25%',
     );
     expect(container.querySelector('[data-testid="update-install"]')).toBeNull();
+  });
+
+  describe('on a phone viewport', () => {
+    beforeEach(() => {
+      mockMatchMedia(true);
+    });
+
+    it('renders the mobile list without the editor and opens a note on tap', async () => {
+      const noteId = '11111111-1111-4111-8111-111111111111';
+      await store.applyRemote(
+        makeNote({
+          id: noteId,
+          path: 'notes/hello.md',
+          title: 'Hello',
+          content: '---\ntitle: Hello\n---\n# Hello\n\nBody text\n',
+        }),
+      );
+      await render();
+      await waitFor(() => container.querySelector('[data-testid="mobile-list"]') !== null);
+      expect(container.querySelector('[data-testid="sidebar"]')).toBeNull();
+      expect(container.querySelector('[data-testid="status-bar"]')).toBeNull();
+      expect(container.querySelector('[data-testid="note-workspace"]')).toBeNull();
+      expect(container.querySelector('[data-testid="mobile-app-bar"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="mobile-sync-dot"]')).not.toBeNull();
+      await waitFor(
+        () => container.querySelectorAll('[data-testid="mobile-row-select"]').length === 1,
+      );
+      const row = container.querySelector(`[data-testid="mobile-row-${noteId}"]`);
+      expect(row?.textContent).toContain('Hello');
+      expect(row?.textContent).toContain('Body text');
+      expect(row?.textContent).not.toContain('notes/hello.md');
+
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-testid="mobile-row-select"]')?.click();
+        await flush();
+      });
+      await waitFor(() => container.querySelector('[data-testid="mobile-editor"]') !== null);
+      expect(container.querySelector('[data-testid="mobile-back"]')).not.toBeNull();
+      await waitFor(
+        () =>
+          container
+            .querySelector('[data-testid="note-workspace"]')
+            ?.getAttribute('data-note-id') === noteId,
+      );
+      expect(window.history.state).toMatchObject({ noteScreen: 'editor' });
+
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-testid="mobile-back"]')?.click();
+        await flush();
+      });
+      expect(container.querySelector('[data-testid="mobile-editor"]')).toBeNull();
+      await waitFor(
+        () =>
+          container.querySelector('[data-testid="mobile-list"]')?.getAttribute('aria-hidden') ===
+          null,
+      );
+    });
+
+    it('creates a note from the FAB and opens it in the editor', async () => {
+      const engine = await render();
+      await waitFor(() => container.querySelector('[data-testid="mobile-list-empty"]') !== null);
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-testid="fab-new-note"]')?.click();
+        await flush();
+      });
+      expect(engine.calls.create).toHaveLength(1);
+      expect(engine.calls.create[0]?.path).toBe('Untitled.md');
+      await waitFor(() => container.querySelector('[data-testid="mobile-editor"]') !== null);
+      await waitFor(() => container.querySelector('[data-testid="mobile-title-input"]') !== null);
+      expect(container.querySelector('[data-testid="mobile-title-input"]')).not.toBeNull();
+      expect(window.history.state).toMatchObject({ noteScreen: 'editor' });
+    });
+
+    it('reaches Settings only from Browse, changes scope and filters the list', async () => {
+      await store.applyRemote(
+        makeNote({
+          id: '11111111-1111-4111-8111-111111111111',
+          path: 'notes/a.md',
+          title: 'Alpha',
+          content: '---\ntitle: Alpha\n---\nAlpha body\n',
+        }),
+      );
+      await store.applyRemote(
+        makeNote({
+          id: '22222222-2222-4222-8222-222222222222',
+          path: 'IT/b.md',
+          title: 'Beta',
+          content: '---\ntitle: Beta\n---\nBeta body\n',
+        }),
+      );
+      await render();
+      await waitFor(
+        () => container.querySelectorAll('[data-testid="mobile-row-select"]').length === 2,
+      );
+      expect(container.querySelector('[data-testid="browse-settings"]')).toBeNull();
+      expect(container.querySelector('[data-testid="settings-view"]')).toBeNull();
+      expect(container.querySelector('[data-testid="theme-segment"]')).toBeNull();
+
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-testid="mobile-scope-row"]')?.click();
+        await flush();
+      });
+      await waitFor(() => container.querySelector('[data-testid="mobile-browse"]') !== null);
+      expect(container.querySelector('[data-testid="mobile-settings"]')).toBeNull();
+
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-testid="browse-settings"]')?.click();
+        await flush();
+      });
+      await waitFor(() => container.querySelector('[data-testid="mobile-settings"]') !== null);
+      expect(
+        container.querySelector('[data-testid="settings-view"]')?.getAttribute('data-mobile'),
+      ).toBe('true');
+      expect(container.querySelector('[data-testid="theme-segment"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="settings-close"]')).toBeNull();
+
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-testid="mobile-back"]')?.click();
+        await flush();
+      });
+      await waitFor(() => container.querySelector('[data-testid="mobile-browse"]') !== null);
+
+      await act(async () => {
+        container
+          .querySelector<HTMLButtonElement>('[data-testid="folder-row"][data-folder="IT"]')
+          ?.click();
+        await flush();
+      });
+      await waitFor(() => container.querySelector('[data-testid="mobile-browse"]') === null);
+      expect(container.querySelector('[data-testid="mobile-scope-title"]')?.textContent).toBe('IT');
+      await waitFor(
+        () => container.querySelectorAll('[data-testid="mobile-row-select"]').length === 1,
+      );
+      expect(
+        container
+          .querySelector('[data-testid="mobile-row-select"]')
+          ?.closest('li')
+          ?.getAttribute('data-note-path'),
+      ).toBe('IT/b.md');
+    });
+
+    it('filters rows while typing in the inline search and closes it with the clear button', async () => {
+      await store.applyRemote(
+        makeNote({
+          id: '11111111-1111-4111-8111-111111111111',
+          path: 'notes/alpha.md',
+          title: 'Alpha',
+          content: '---\ntitle: Alpha\n---\nKubernetes deployment notes\n',
+        }),
+      );
+      await store.applyRemote(
+        makeNote({
+          id: '22222222-2222-4222-8222-222222222222',
+          path: 'notes/beta.md',
+          title: 'Beta',
+          content: '---\ntitle: Beta\n---\nGrocery list\n',
+        }),
+      );
+      await render();
+      await waitFor(
+        () => container.querySelectorAll('[data-testid="mobile-row-select"]').length === 2,
+      );
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-testid="mobile-search-toggle"]')?.click();
+        await flush();
+      });
+      const input = container.querySelector<HTMLInputElement>(
+        '[data-testid="mobile-search-input"]',
+      );
+      if (!input) throw new Error('missing mobile search input');
+      await act(async () => {
+        setInputValue(input, 'kubernetes');
+        await flush();
+      });
+      await waitFor(
+        () => container.querySelectorAll('[data-testid="mobile-row-select"]').length === 1,
+      );
+      expect(
+        container
+          .querySelector('[data-testid="mobile-row-select"]')
+          ?.closest('li')
+          ?.getAttribute('data-note-path'),
+      ).toBe('notes/alpha.md');
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-testid="mobile-search-close"]')?.click();
+        await flush();
+      });
+      await waitFor(
+        () => container.querySelectorAll('[data-testid="mobile-row-select"]').length === 2,
+      );
+      expect(container.querySelector('[data-testid="mobile-search-input"]')).toBeNull();
+    });
+
+    it('shows one compact sync banner for error/offline states and dismisses it', async () => {
+      const engine = await render();
+      await waitFor(() => container.querySelector('[data-testid="mobile-list"]') !== null);
+      await act(async () => {
+        engine.emit({ type: 'error', message: 'invalid token' });
+        engine.setStatus('error', { pendingCount: 0 });
+        await flush();
+      });
+      await waitFor(() => container.querySelector('[data-testid="mobile-banner"]') !== null);
+      expect(container.querySelector('[data-testid="mobile-banner"]')?.textContent).toContain(
+        'Sync error: invalid token',
+      );
+      expect(container.querySelector('[data-testid="mobile-banner-retry"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="status-bar"]')).toBeNull();
+      await act(async () => {
+        container
+          .querySelector<HTMLButtonElement>('[data-testid="mobile-banner-dismiss"]')
+          ?.click();
+        await flush();
+      });
+      expect(container.querySelector('[data-testid="mobile-banner"]')).toBeNull();
+
+      await act(async () => {
+        engine.setStatus('offline', { pendingCount: 2 });
+        await flush();
+      });
+      await waitFor(() => container.querySelector('[data-testid="mobile-banner"]') !== null);
+      expect(container.querySelector('[data-testid="mobile-banner"]')?.textContent).toContain(
+        'Offline · 2 pending',
+      );
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-testid="mobile-banner-retry"]')?.click();
+        await flush();
+      });
+      expect(engine.calls.handleOnline).toBeGreaterThan(0);
+    });
+
+    it('lists trashed notes in the Trash scope and restores them', async () => {
+      const trashedId = '44444444-4444-4444-8444-444444444444';
+      await store.applyRemote(
+        makeNote({
+          id: trashedId,
+          path: 'notes/gone.md',
+          title: 'Gone',
+          deletedAt: '2026-12-19T12:30:00.000Z',
+          content: '---\ntitle: Gone\n---\n',
+        }),
+      );
+      const engine = await render();
+      await waitFor(() => container.querySelector('[data-testid="mobile-list"]') !== null);
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-testid="mobile-scope-row"]')?.click();
+        await flush();
+      });
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-testid="browse-trash"]')?.click();
+        await flush();
+      });
+      await waitFor(
+        () =>
+          container.querySelector('[data-testid="mobile-scope-title"]')?.textContent === 'Trash',
+      );
+      expect(container.querySelector('[data-testid="mobile-scope-title"]')?.textContent).toBe(
+        'Trash',
+      );
+      await waitFor(
+        () => container.querySelectorAll('[data-testid="mobile-row-restore"]').length === 1,
+      );
+      expect(container.querySelector('[data-testid="mobile-row-restore"]')).not.toBeNull();
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-testid="mobile-row-restore"]')?.click();
+        await flush();
+      });
+      expect(engine.calls.restore).toEqual([trashedId]);
+    });
+
+    it('opens the row action sheet and deletes through the in-app confirm', async () => {
+      const id = '11111111-1111-4111-8111-111111111111';
+      await store.applyRemote(makeNote({ id, path: 'notes/hello.md', title: 'Hello' }));
+      const engine = await render();
+      await waitFor(
+        () => container.querySelectorAll('[data-testid="mobile-row-select"]').length === 1,
+      );
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-testid="mobile-row-menu"]')?.click();
+        await flush();
+      });
+      const sheet = document.querySelector('[data-testid="sheet-row-actions"]');
+      expect(sheet).not.toBeNull();
+      expect(sheet?.textContent).toContain('Open');
+      expect(sheet?.textContent).toContain('Rename');
+      expect(sheet?.textContent).toContain('Move to folder');
+      expect(sheet?.textContent).toContain('Delete');
+
+      await act(async () => {
+        document.querySelector<HTMLButtonElement>('[data-testid="sheet-row-delete"]')?.click();
+        await flush();
+      });
+      expect(document.querySelector('[data-testid="sheet-delete-confirm"]')).not.toBeNull();
+      await act(async () => {
+        document.querySelector<HTMLButtonElement>('[data-testid="sheet-delete-confirm"]')?.click();
+        await flush();
+      });
+      expect(engine.calls.delete).toEqual([id]);
+      await waitFor(
+        () => container.querySelectorAll('[data-testid="mobile-row-select"]').length === 0,
+      );
+      expect(document.querySelector('[data-testid="sheet-row-actions"]')).toBeNull();
+    });
   });
 });

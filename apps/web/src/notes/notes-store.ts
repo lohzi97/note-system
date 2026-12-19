@@ -8,6 +8,9 @@ import { parseDocument } from './frontmatter';
 
 export type StoreView = 'notes' | 'trash' | 'settings';
 export type ViewMode = 'edit' | 'split' | 'preview';
+export type MobileScreen = 'list' | 'editor' | 'browse' | 'settings';
+/** The list scope on phones: every active note, a folder subtree, or the trash. */
+export type MobileScope = { kind: 'all' } | { kind: 'trash' } | { kind: 'folder'; folder: string };
 
 export const SELECTION_STORAGE_KEY = 'note-system.selected-note';
 export const VIEW_MODE_STORAGE_KEY = 'note-system.view-mode';
@@ -52,6 +55,12 @@ export interface NotesState {
   sync: SyncState;
   lastError: string | null;
   pendingLocalEdits: number;
+  /** Plain-text body previews per note id, derived from the full notes the refresh loads. */
+  snippets: Record<string, string>;
+  mobileScreen: MobileScreen;
+  mobileScope: MobileScope;
+  /** Set when the editor was opened by "New note" so it can focus the title once. */
+  mobileFocusTitle: boolean;
 
   init(): Promise<void>;
   refresh(): Promise<void>;
@@ -68,6 +77,17 @@ export interface NotesState {
   applyLocalEdit(id: string, content: string, title: string): void;
   localEditSettled(): void;
   receiveRemoteChange(note: Note): void;
+  openNote(id: string, options?: { focusTitle?: boolean }): Promise<void>;
+  closeEditor(): void;
+  openBrowse(): void;
+  closeBrowse(): void;
+  openSettings(): void;
+  closeSettings(): void;
+  /** Route sync from browser/Android history traversal; does not write history itself. */
+  setMobileScreen(screen: MobileScreen): void;
+  /** Picks the list scope from Browse and returns to the list. */
+  setMobileScope(scope: MobileScope): void;
+  clearMobileFocusTitle(): void;
 }
 
 function readStorage(key: string): string {
@@ -123,6 +143,22 @@ function summaryOf(note: Note): NoteSummary {
 
 const utf8Length = (text: string): number => new TextEncoder().encode(text).byteLength;
 
+/** One-line plain-text excerpt of a note body for mobile list rows. */
+export function noteSnippet(content: string): string {
+  const { body } = parseDocument(content);
+  return body
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+\.)\s+/gm, '')
+    .replace(/[*_~]/g, '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 160);
+}
+
 export interface NotesStoreDeps {
   store: NotesBackend;
 }
@@ -144,6 +180,8 @@ export function createNotesStore(deps: NotesStoreDeps): NotesStoreApi {
       const dirtyNotes = store.getDirty ? await store.getDirty() : [];
       const dirtyIds = dirtyNotes.map((note) => note.id);
       searchIndex.sync(all);
+      const snippets: Record<string, string> = {};
+      for (const note of all) snippets[note.id] = noteSnippet(note.content);
 
       const state = get();
       const pending = state.pendingLocalEdits > 0;
@@ -173,6 +211,7 @@ export function createNotesStore(deps: NotesStoreDeps): NotesStoreApi {
         dirtyIds,
         selectedId,
         selectedNote,
+        snippets,
         searchIds: refreshSelectedSearch(state.searchQuery),
       });
     };
@@ -210,6 +249,10 @@ export function createNotesStore(deps: NotesStoreDeps): NotesStoreApi {
       sync: { status: 'idle', lastSyncedAt: undefined, retryDelayMs: undefined, pendingCount: 0 },
       lastError: null,
       pendingLocalEdits: 0,
+      snippets: {},
+      mobileScreen: 'list',
+      mobileScope: { kind: 'all' },
+      mobileFocusTitle: false,
 
       async init(): Promise<void> {
         if (get().ready) return;
@@ -305,6 +348,7 @@ export function createNotesStore(deps: NotesStoreDeps): NotesStoreApi {
             : state.summaries,
           dirtyIds: state.dirtyIds.includes(id) ? state.dirtyIds : [...state.dirtyIds, id],
           selectedNote: selected,
+          snippets: { ...state.snippets, [id]: noteSnippet(content) },
           searchIds: refreshSelectedSearch(state.searchQuery),
           pendingLocalEdits: state.pendingLocalEdits + 1,
         });
@@ -333,8 +377,52 @@ export function createNotesStore(deps: NotesStoreDeps): NotesStoreApi {
           summaries,
           dirtyIds: state.dirtyIds.filter((item) => item !== note.id),
           selectedNote: selected,
+          snippets: { ...state.snippets, [note.id]: noteSnippet(note.content) },
           searchIds: refreshSelectedSearch(state.searchQuery),
         });
+      },
+
+      async openNote(id: string, options?: { focusTitle?: boolean }): Promise<void> {
+        set({ mobileScreen: 'editor', mobileFocusTitle: options?.focusTitle === true });
+        await select(id);
+      },
+
+      closeEditor(): void {
+        set({ mobileScreen: 'list', mobileFocusTitle: false });
+      },
+
+      openBrowse(): void {
+        set({ mobileScreen: 'browse' });
+      },
+
+      closeBrowse(): void {
+        set({ mobileScreen: 'list' });
+      },
+
+      openSettings(): void {
+        set({ mobileScreen: 'settings' });
+      },
+
+      closeSettings(): void {
+        set({ mobileScreen: 'browse' });
+      },
+
+      setMobileScreen(screen: MobileScreen): void {
+        set({ mobileScreen: screen });
+      },
+
+      setMobileScope(scope: MobileScope): void {
+        set({
+          mobileScope: scope,
+          mobileScreen: 'list',
+          mobileFocusTitle: false,
+          searchQuery: '',
+          searchIds: null,
+        });
+      },
+
+      clearMobileFocusTitle(): void {
+        set({ mobileFocusTitle: false });
       },
     };
   });

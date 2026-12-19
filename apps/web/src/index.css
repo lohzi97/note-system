@@ -16,6 +16,8 @@
   --color-subtle: var(--bg-subtle);
   --color-control: var(--bg-control);
   --color-active: var(--bg-active);
+  --color-selected: var(--bg-selected);
+  --color-scrim: var(--scrim);
 
   --color-fg: var(--text-primary);
   --color-fg-secondary: var(--text-secondary);
@@ -42,6 +44,7 @@
 
   --color-danger: var(--danger);
   --color-danger-soft: var(--danger-soft);
+  --color-danger-border: var(--danger-border);
   --color-warning-bg: var(--warning-bg);
   --color-warning-border: var(--warning-border);
   --color-warning-text: var(--warning-text);
@@ -50,6 +53,9 @@
   --color-conflict-text: var(--conflict-text);
   --color-conflict-accent: var(--conflict-accent);
   --color-conflict-hover: var(--conflict-hover);
+
+  --shadow-fab: 0 4px 16px rgb(15 23 42 / 0.16), 0 1px 3px rgb(15 23 42 / 0.1);
+  --shadow-sheet: 0 -8px 32px rgb(15 23 42 / 0.16);
 }
 
 :root,
@@ -64,11 +70,13 @@
   --bg-subtle: #f8fafc;
   --bg-control: #f1f5f9;
   --bg-active: #eef2ff;
+  --bg-selected: #eef2ff;
+  --scrim: rgb(15 23 42 / 0.32);
 
   --text-primary: #0f172a;
   --text-secondary: #475569;
   --text-muted: #64748b;
-  --text-faint: #94a3b8;
+  --text-faint: #64748b;
 
   --border: #e2e8f0;
   --border-subtle: #f1f5f9;
@@ -128,14 +136,16 @@
   --bg-hover: #27272a;
   --bg-subtle: #111114;
   --bg-control: #27272a;
-  --bg-active: #1e1b4b;
+  --bg-active: rgb(129 140 248 / 0.16);
+  --bg-selected: rgb(129 140 248 / 0.16);
+  --scrim: rgb(0 0 0 / 0.6);
 
   --text-primary: #f4f4f5;
   --text-secondary: #d4d4d8;
   --text-muted: #a1a1aa;
   --text-faint: #8b8b94;
 
-  --border: #27272a;
+  --border: #3f3f46;
   --border-subtle: #1f1f23;
   --border-strong: #3f3f46;
 
@@ -143,8 +153,8 @@
   --accent-solid: #818cf8;
   --accent-solid-hover: #a5b4fc;
   --accent-foreground: #09090b;
-  --accent-soft: #1e1b4b;
-  --accent-soft-hover: #312e81;
+  --accent-soft: rgb(129 140 248 / 0.16);
+  --accent-soft-hover: rgb(129 140 248 / 0.24);
   --accent-text: #c7d2fe;
   --accent-muted: #4f46e5;
 
@@ -196,6 +206,11 @@ body,
   overflow: hidden;
 }
 
+html,
+body {
+  overscroll-behavior: none;
+}
+
 body {
   margin: 0;
   background-color: var(--bg-app);
@@ -230,17 +245,124 @@ body {
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
+/* Pushed phone screens are absolutely positioned at the shell root's padding-box edge, which
+   ignores its safe-area padding; they re-apply the top/side insets themselves like the editor
+   does so their app bars never sit under the status bar or cutout. */
+[data-testid='mobile-browse'],
+[data-testid='mobile-settings'] {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
 [data-testid='status-bar'] {
   padding-bottom: calc(0.25rem + env(safe-area-inset-bottom, 0px));
 }
 
-/* Below the `md` breakpoint the shell stacks: the compact sidebar sits on top, the note
-   list becomes a short scrollable strip and the workspace takes the remaining height.
-   This keeps the app free of horizontal overflow at 360px wide. */
+/* Mobile shell motion: 200 ms pushes and sheets, 150 ms press feedback. Reduced-motion
+   users get the final state with no travel. */
+@keyframes mobile-screen-push {
+  from {
+    transform: translateX(24px);
+    opacity: 0.6;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+@keyframes mobile-screen-up {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes sheet-panel-in {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes sheet-scrim-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.mobile-screen-push {
+  animation: mobile-screen-push 200ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.mobile-screen-up {
+  animation: mobile-screen-up 200ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.sheet-panel {
+  animation: sheet-panel-in 200ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.sheet-scrim {
+  animation: sheet-scrim-in 200ms ease-out;
+}
+
+.mobile-scroll {
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mobile-screen-push,
+  .mobile-screen-up,
+  .sheet-panel,
+  .sheet-scrim {
+    animation: none;
+  }
+}
+
+/* Phones: the app owns the dynamic viewport height, the browser handles touches natively,
+   and inputs never drop below 16 px (iOS zooms the page otherwise). */
 @media (max-width: 767px) {
-  [data-testid='app'][data-view='notes'] > div.flex,
-  [data-testid='app'][data-view='trash'] > div.flex,
-  [data-testid='app'][data-view='settings'] > div.flex {
-    flex-direction: column;
+  html,
+  body,
+  #root {
+    height: 100dvh;
+  }
+
+  [data-testid='app'][data-mobile='true'] {
+    height: 100dvh;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea,
+  [role='button'] {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+
+  html[data-keyboard='open'] .mobile-fab {
+    bottom: 1rem;
   }
 }
