@@ -1,0 +1,40 @@
+{
+  "identifier": "default",
+  "description": "Default capability for the main window: core APIs, the store, dialog and opener plugins, and read/write access to the ~/Notes mirror folder",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "store:default",
+    "fs:default",
+    "dialog:default",
+    "opener:default",
+    {
+      "identifier": "fs:allow-read-text-file",
+      "allow": [{ "path": "$HOME/Notes" }, { "path": "$HOME/Notes/**" }]
+    },
+    {
+      "identifier": "fs:allow-write-text-file",
+      "allow": [{ "path": "$HOME/Notes" }, { "path": "$HOME/Notes/**" }]
+    },
+    {
+      "identifier": "fs:allow-write-file",
+      "allow": [{ "path": "$HOME/Notes" }, { "path": "$HOME/Notes/**" }]
+    },
+    {
+      "identifier": "fs:allow-read-dir",
+      "allow": [{ "path": "$HOME/Notes" }, { "path": "$HOME/Notes/**" }]
+    },
+    {
+      "identifier": "fs:allow-mkdir",
+      "allow": [{ "path": "$HOME/Notes" }, { "path": "$HOME/Notes/**" }]
+    },
+    {
+      "identifier": "fs:allow-remove",
+      "allow": [{ "path": "$HOME/Notes" }, { "path": "$HOME/Notes/**" }]
+    },
+    {
+      "identifier": "fs:allow-exists",
+      "allow": [{ "path": "$HOME/Notes" }, { "path": "$HOME/Notes/**" }]
+    }
+  ]
+}
