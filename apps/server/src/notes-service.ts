@@ -1,8 +1,9 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
+import { zipSync } from 'fflate';
 import { ASSET_MIME_EXTENSIONS, mimeForPath } from './mime';
-import type { Db, NoteRow, AssetRow } from './db';
+import type { Db, NoteRow, AssetRow, RevisionRow } from './db';
 import {
   deriveTags,
   deriveTitle,
@@ -90,6 +91,29 @@ export interface PurgeResult {
   minRetainedRev: number;
 }
 
+/** One entry in a note's revision history; the API lists them newest first. */
+export interface RevisionSummary {
+  rev: number;
+  hash: string;
+  size: number;
+  changedAt: string;
+}
+
+export interface NoteHistory {
+  note: NoteSummary;
+  revisions: RevisionSummary[];
+}
+
+export interface RevisionDetail extends RevisionSummary {
+  content: string;
+}
+
+/** The vault as a zip archive (markdown + assets, vault-relative paths). */
+export interface VaultExport {
+  filename: string;
+  data: Uint8Array;
+}
+
 class ServiceError extends Error {}
 
 function errorMessage(error: unknown): string {
@@ -128,6 +152,15 @@ function toAsset(row: AssetRow): Asset {
     size: row.size,
     mime: row.mime,
   });
+}
+
+function toRevisionSummary(row: RevisionRow): RevisionSummary {
+  return {
+    rev: row.rev,
+    hash: row.hash,
+    size: row.size,
+    changedAt: row.changed_at,
+  };
 }
 
 interface DiskNote {
@@ -485,7 +518,41 @@ export class NotesService {
   }
 
   // ---------------------------------------------------------------------------
-  // Revisions and meta
+  // History, export and meta
+
+  /** The note's revisions, newest first (the current revision is always the first entry). */
+  noteHistory(id: string): NoteHistory | null {
+    const row = this.db.prepare('SELECT * FROM notes WHERE id = ?').get(id) as NoteRow | undefined;
+    if (!row) return null;
+    const rows = this.db
+      .prepare('SELECT * FROM revisions WHERE note_id = ? ORDER BY rev DESC')
+      .all(id) as RevisionRow[];
+    return { note: toSummary(row), revisions: rows.map(toRevisionSummary) };
+  }
+
+  /** The stored blob of one revision, or null when the note, revision or blob is gone. */
+  noteRevision(id: string, rev: number): RevisionDetail | null {
+    const note = this.db.prepare('SELECT 1 FROM notes WHERE id = ?').get(id);
+    if (!note) return null;
+    const row = this.db
+      .prepare('SELECT * FROM revisions WHERE note_id = ? AND rev = ?')
+      .get(id, rev) as RevisionRow | undefined;
+    if (!row) return null;
+    const content = readTextIfExists(join(this.blobsDir, row.hash));
+    if (content === undefined) return null;
+    return { ...toRevisionSummary(row), content };
+  }
+
+  /** Zips every file in the vault (markdown + assets); the index and blobs live outside it. */
+  exportVault(): VaultExport {
+    const entries: Record<string, Uint8Array> = {};
+    for (const relPath of walkFiles(this.vaultDir)) {
+      entries[relPath] = new Uint8Array(readFileSync(join(this.vaultDir, relPath)));
+    }
+    const data = zipSync(entries);
+    const date = this.now().toISOString().slice(0, 10);
+    return { filename: `notes-vault-${date}.zip`, data };
+  }
 
   private metaInt(key: string): number {
     const row = this.db.prepare('SELECT value FROM meta WHERE key = ?').get(key) as

@@ -103,6 +103,36 @@ export function createApp(deps: AppDependencies): Hono {
     return c.json(since === undefined ? service.bootstrap() : service.bootstrap(since));
   });
 
+  app.get('/api/v1/notes/:id/history', (c) => {
+    const history = service.noteHistory(c.req.param('id'));
+    if (!history) return c.json({ error: 'not found' }, 404);
+    return c.json(history);
+  });
+
+  app.get('/api/v1/notes/:id/revisions/:rev', (c) => {
+    const revParam = c.req.param('rev');
+    if (!/^\d+$/.test(revParam)) return c.json({ error: 'invalid rev' }, 400);
+    const rev = Number(revParam);
+    if (!Number.isSafeInteger(rev)) return c.json({ error: 'invalid rev' }, 400);
+    const revision = service.noteRevision(c.req.param('id'), rev);
+    if (!revision) return c.json({ error: 'not found' }, 404);
+    return c.json(revision);
+  });
+
+  app.get('/api/v1/export', () => {
+    const { filename, data } = service.exportVault();
+    return new Response(copyBytes(data), {
+      status: 200,
+      headers: new Headers({
+        'Content-Type': 'application/zip',
+        'Content-Disposition': `attachment; filename="${filename}"`,
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Length': String(data.byteLength),
+      }),
+    });
+  });
+
   app.post('/api/v1/assets', async (c) => {
     const declaredLength = Number(c.req.header('content-length') ?? '');
     if (Number.isFinite(declaredLength) && declaredLength > MAX_ASSET_BYTES + 1024 * 1024) {
