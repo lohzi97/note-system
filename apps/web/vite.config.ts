@@ -10,10 +10,16 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       injectRegister: false,
-      includeAssets: ['pwa-192x192.png', 'pwa-256x256.png', 'pwa-512x512.png'],
+      includeAssets: [
+        'pwa-192x192.png',
+        'pwa-256x256.png',
+        'pwa-512x512.png',
+        'favicon.png',
+        'apple-touch-icon.png',
+      ],
       manifest: {
-        name: 'Notes',
-        short_name: 'Notes',
+        name: 'NoteSy',
+        short_name: 'NoteSy',
         description: 'Local-first markdown notes synced to your own server',
         theme_color: '#6366F1',
         background_color: '#ffffff',
