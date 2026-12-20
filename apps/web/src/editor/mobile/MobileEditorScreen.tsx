@@ -2,6 +2,8 @@ import type { EditorView } from '@codemirror/view';
 import type { SyncStatus } from '@notes/sync-engine';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAssetsStore } from '../../assets';
+import { HistoryDialog } from '../../history';
+import { BacklinksList, useWikiCompletions, useWikiTargets } from '../../links';
 import {
   basename,
   buildFolderTree,
@@ -98,13 +100,15 @@ export function MobileEditorScreen({
   focusTitleOnMount = false,
 }: MobileEditorScreenProps) {
   const { engine, assets } = useAppContext();
-  const { restoreNote } = useNoteActions();
+  const { createNote, restoreNote } = useNoteActions();
   const notes = useNotesStoreApi();
   const selectedNote = useNotesStore((state) => state.selectedNote);
   const selectedId = useNotesStore((state) => state.selectedId);
   const summaries = useNotesStore((state) => state.summaries);
   const syncStatus = useNotesStore((state) => state.sync.status);
   const assetVersion = useAssetsStore((state) => state.version);
+  const wikiTargets = useWikiTargets();
+  const wikiCompletions = useWikiCompletions();
 
   const [activeId, setActiveId] = useState(noteId);
   const note = selectedNote && selectedNote.id === activeId ? selectedNote : null;
@@ -116,6 +120,7 @@ export function MobileEditorScreen({
   const [renameError, setRenameError] = useState<string | null>(null);
   const [sheet, setSheet] = useState<Sheet>(null);
   const [sheetError, setSheetError] = useState<string | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [view, setView] = useState<EditorView | null>(null);
   const [active, setActive] = useState<EditorToolbarState>(EMPTY_TOOLBAR_STATE);
@@ -171,6 +176,7 @@ export function MobileEditorScreen({
     setRenameError(null);
     setSheet(null);
     setSheetError(null);
+    setHistoryOpen(false);
   }, [activeId, previewOverlay]);
 
   const handleBack = useCallback(() => {
@@ -346,6 +352,78 @@ export function MobileEditorScreen({
     return overlay.closed();
   }, [overlay]);
 
+  // The history sheet owns its own history entry (the shared Sheet primitive), so the
+  // editor's sheet sentinel must be released before it opens.
+  const openHistory = useCallback(() => {
+    void closeSheet().then(() => setHistoryOpen(true));
+  }, [closeSheet]);
+
+  const openBacklink = useCallback(
+    (vaultPath: string) => {
+      void closeSheet();
+      handleOpenNote(vaultPath);
+    },
+    [closeSheet, handleOpenNote],
+  );
+
+  const handleCreateFromWiki = useCallback(
+    (title: string) => {
+      void (async () => {
+        const id = await createNote(folderPath, { title });
+        if (id === null) return;
+        await notes.getState().openNote(id);
+      })();
+    },
+    [createNote, folderPath, notes],
+  );
+
+  const handleRestoreRevision = useCallback(
+    async (revisionContent: string): Promise<void> => {
+      const current = notes.getState().selectedNote;
+      if (!current || current.id !== activeId || current.deletedAt !== null || !engine) {
+        throw new Error('Not connected.');
+      }
+      const { frontmatter, body } = parseDocument(revisionContent);
+      const title = deriveTitle(frontmatter, body, current.path);
+      notes.getState().applyLocalEdit(current.id, revisionContent, title);
+      try {
+        await engine.edit(current.id, revisionContent, { title });
+        await engine.flush();
+      } finally {
+        notes.getState().localEditSettled();
+      }
+    },
+    [activeId, engine, notes],
+  );
+
+  const renderHistoryPreview = useCallback(
+    (markdown: string) => (
+      <MarkdownPreview
+        markdown={markdown}
+        basePath={folderPath}
+        resolveAsset={resolveAsset}
+        onAssetMissing={handleAssetMissing}
+        onOpenNote={(vaultPath) => {
+          setHistoryOpen(false);
+          handleOpenNote(vaultPath);
+        }}
+        wikiTargets={wikiTargets}
+        onCreateNote={(title) => {
+          setHistoryOpen(false);
+          handleCreateFromWiki(title);
+        }}
+      />
+    ),
+    [
+      folderPath,
+      resolveAsset,
+      handleAssetMissing,
+      handleOpenNote,
+      handleCreateFromWiki,
+      wikiTargets,
+    ],
+  );
+
   const moveNote = useCallback(
     async (folder: string): Promise<void> => {
       const current = notes.getState().selectedNote;
@@ -425,6 +503,8 @@ export function MobileEditorScreen({
       resolveAsset={resolveAsset}
       onAssetMissing={handleAssetMissing}
       onOpenNote={handleOpenNote}
+      wikiTargets={wikiTargets}
+      onCreateNote={handleCreateFromWiki}
     />
   );
 
@@ -586,6 +666,7 @@ export function MobileEditorScreen({
                 documentKey={note.id}
                 onSave={handleSave}
                 {...(engine ? { uploadAsset: handleUpload } : {})}
+                wikiCompletions={wikiCompletions}
                 hideToolbar
                 onViewChange={setView}
                 onToolbarStateChange={setActive}
@@ -632,6 +713,7 @@ export function MobileEditorScreen({
           label="Properties"
           onSelect={() => openSheet('properties')}
         />
+        <SheetRow testId="sheet-overflow-history" label="History" onSelect={openHistory} />
         <div aria-hidden="true" className="mx-4 my-1 h-px bg-line" />
         <SheetRow
           testId="sheet-overflow-delete"
@@ -710,6 +792,9 @@ export function MobileEditorScreen({
             </dd>
           </div>
         </dl>
+        <div className="border-t border-line px-4 py-3">
+          <BacklinksList notePath={notePath} onOpenNote={openBacklink} />
+        </div>
       </BottomSheet>
 
       <BottomSheet
@@ -753,6 +838,16 @@ export function MobileEditorScreen({
           </div>
         </div>
       </BottomSheet>
+
+      <HistoryDialog
+        form="sheet"
+        open={historyOpen}
+        onClose={() => setHistoryOpen(false)}
+        noteId={note?.id ?? activeId}
+        currentContent={content}
+        renderPreview={renderHistoryPreview}
+        onRestore={handleRestoreRevision}
+      />
     </section>
   );
 }

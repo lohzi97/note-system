@@ -908,3 +908,37 @@ test('13. at 1400×900 the desktop tree renders and mobile markup is absent', as
   await expect(page.locator('[data-mobile]')).toHaveCount(0);
   await expect(page.locator('[data-testid^="mobile-"]')).toHaveCount(0);
 });
+
+test('14. overflow → History opens the history sheet and Back closes it', async ({ browser }) => {
+  const { page } = await openMobileDevice(browser);
+  await connectMobile(page);
+  const row = rowForPath(page, FIXTURE_PATHS.welcome);
+  await expect(row).toBeVisible();
+  await row.getByTestId('mobile-row-select').tap();
+  await expect(page.getByTestId('mobile-editor')).toBeVisible();
+  await expect(page.locator('.cm-content')).toBeVisible();
+
+  await page.getByTestId('mobile-overflow').tap();
+  await expect(page.getByTestId('sheet-overflow')).toBeVisible();
+  await expect(page.getByTestId('sheet-overflow-history')).toBeVisible();
+  await page.getByTestId('sheet-overflow-history').tap();
+
+  const dialog = page.getByTestId('history-dialog');
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toHaveAttribute('role', 'dialog');
+  const revisionRows = dialog.locator('[data-testid^="history-rev-"]');
+  await expect(revisionRows.first()).toBeVisible();
+  expect(await revisionRows.count()).toBeGreaterThanOrEqual(1);
+
+  // The oldest revision is diffed against the current note.
+  await revisionRows.last().tap();
+  await expect(page.getByTestId('history-diff')).toBeVisible();
+  await expect(dialog.getByTestId('history-restore')).toBeVisible();
+  await expect(dialog.getByTestId('history-close')).toBeVisible();
+
+  // Back closes the sheet and stays in the editor.
+  await page.goBack();
+  await expect(page.getByTestId('history-dialog')).toHaveCount(0);
+  await expect(page.getByTestId('mobile-editor')).toBeVisible();
+  await expect(page.locator('.cm-content')).toBeVisible();
+});

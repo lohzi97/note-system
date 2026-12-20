@@ -1,4 +1,4 @@
-import { Asset, BootstrapResponse, HealthResponse } from '@notes/protocol';
+import { Asset, BootstrapResponse, HealthResponse, type NoteSummary } from '@notes/protocol';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -31,10 +31,30 @@ export interface NotesClient {
   readonly token: string;
   health(): Promise<HealthResponse>;
   bootstrap(since?: number): Promise<BootstrapResponse>;
+  noteHistory(id: string): Promise<NoteHistoryResponse>;
+  noteRevision(id: string, rev: number): Promise<NoteRevisionDetail>;
+  exportVault(): Promise<Blob>;
   uploadAsset(file: File, path?: string): Promise<Asset>;
   assetUrl(path: string, hash?: string): string;
   fetchAsset(path: string, hash?: string): Promise<Blob>;
   wsUrl(): string;
+}
+
+/** One stored revision in a note's history. */
+export interface NoteRevisionSummary {
+  rev: number;
+  hash: string;
+  size: number;
+  changedAt: string;
+}
+
+export interface NoteHistoryResponse {
+  note: NoteSummary;
+  revisions: NoteRevisionSummary[];
+}
+
+export interface NoteRevisionDetail extends NoteRevisionSummary {
+  content: string;
 }
 
 export interface ClientOptions {
@@ -100,6 +120,24 @@ export function createClient(options: ClientOptions): NotesClient {
       const query = since === undefined ? '' : `?since=${since}`;
       const response = await getJson(`/api/v1/bootstrap${query}`, true);
       return BootstrapResponse.parse(await response.json());
+    },
+
+    async noteHistory(id: string): Promise<NoteHistoryResponse> {
+      const response = await getJson(`/api/v1/notes/${encodeURIComponent(id)}/history`, true);
+      return (await response.json()) as NoteHistoryResponse;
+    },
+
+    async noteRevision(id: string, rev: number): Promise<NoteRevisionDetail> {
+      const response = await getJson(
+        `/api/v1/notes/${encodeURIComponent(id)}/revisions/${encodeURIComponent(String(rev))}`,
+        true,
+      );
+      return (await response.json()) as NoteRevisionDetail;
+    },
+
+    async exportVault(): Promise<Blob> {
+      const response = await getJson('/api/v1/export', true);
+      return response.blob();
     },
 
     async uploadAsset(file: File, path?: string): Promise<Asset> {

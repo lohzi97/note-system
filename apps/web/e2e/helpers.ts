@@ -168,3 +168,54 @@ export function recordLatency(label: string, elapsedMs: number, budgetMs = 3_000
 export function contentOf(snapshot: BootstrapResponse, notePath: string): string | undefined {
   return snapshot.notes.find((note) => note.path === notePath)?.content;
 }
+
+export interface NoteHistoryPayload {
+  note: {
+    id: string;
+    path: string;
+    title: string;
+    rev: number;
+    hash: string;
+    size: number;
+    deletedAt: string | null;
+  };
+  revisions: Array<{ rev: number; hash: string; size: number; changedAt: string }>;
+}
+
+export interface NoteRevisionPayload {
+  rev: number;
+  hash: string;
+  size: number;
+  changedAt: string;
+  content: string;
+}
+
+async function restGet<T>(path: string, token: string = E2E_TOKEN): Promise<T> {
+  const response = await fetch(`${SERVER_URL}${path}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) {
+    throw new Error(`GET ${path} failed: HTTP ${response.status}`);
+  }
+  return (await response.json()) as T;
+}
+
+/** Calls the server's note-history REST endpoint directly (bypassing the browser). */
+export function restNoteHistory(
+  noteId: string,
+  token: string = E2E_TOKEN,
+): Promise<NoteHistoryPayload> {
+  return restGet<NoteHistoryPayload>(`/api/v1/notes/${encodeURIComponent(noteId)}/history`, token);
+}
+
+/** Calls the server's revision REST endpoint directly (bypassing the browser). */
+export function restNoteRevision(
+  noteId: string,
+  rev: number,
+  token: string = E2E_TOKEN,
+): Promise<NoteRevisionPayload> {
+  return restGet<NoteRevisionPayload>(
+    `/api/v1/notes/${encodeURIComponent(noteId)}/revisions/${rev}`,
+    token,
+  );
+}

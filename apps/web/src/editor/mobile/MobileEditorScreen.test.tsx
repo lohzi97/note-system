@@ -241,6 +241,7 @@ describe('MobileEditorScreen', () => {
     window.history.replaceState(null, '');
     document.querySelectorAll('.mobile-sheet-root').forEach((node) => node.remove());
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   async function renderScreen(
@@ -560,5 +561,69 @@ describe('MobileEditorScreen', () => {
     expect(edit?.title).toBe('Third');
     expect(edit?.content).toContain('title: Third');
     expect(edit?.content).toContain('# Notes\n\nBody text\nMore');
+  });
+
+  it('opens History from the overflow sheet and restores a revision through engine.edit', async () => {
+    const oldContent =
+      '---\ntitle: Third\ncreated: 2026-12-01T10:00:00.000Z\nupdated: 2026-12-19T10:00:00.000Z\n---\n# Notes\n\nOld body\n';
+    const note = makeNote();
+    const summary = {
+      id: NOTE_ID,
+      path: note.path,
+      title: note.title,
+      rev: 2,
+      hash: 'b'.repeat(64),
+      size: 20,
+      createdAt: note.createdAt,
+      updatedAt: note.updatedAt,
+      deletedAt: null,
+    };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith(`/api/v1/notes/${NOTE_ID}/history`)) {
+        return new Response(
+          JSON.stringify({
+            note: summary,
+            revisions: [
+              { rev: 2, hash: 'b'.repeat(64), size: 20, changedAt: '2026-12-19T10:00:00.000Z' },
+              { rev: 1, hash: 'a'.repeat(64), size: 20, changedAt: '2026-12-18T10:00:00.000Z' },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.endsWith(`/api/v1/notes/${NOTE_ID}/revisions/1`)) {
+        return new Response(
+          JSON.stringify({
+            rev: 1,
+            hash: 'a'.repeat(64),
+            size: 20,
+            changedAt: '2026-12-18T10:00:00.000Z',
+            content: oldContent,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await renderScreen();
+    await waitForEditor();
+    await click('mobile-overflow');
+    await click('sheet-overflow-history');
+    await waitFor(() => $('history-dialog') !== null);
+    await waitFor(() => $('history-rev-1') !== null);
+    expect(fetchMock).toHaveBeenCalled();
+
+    await click('history-rev-1');
+    await waitFor(() => $('history-diff') !== null);
+    expect($('history-diff')?.textContent).toContain('Old body');
+    await click('history-restore');
+    await click('history-restore-confirm');
+    await waitFor(() => engine.calls.edit.length === 1);
+    expect(engine.calls.edit[0]).toMatchObject({ id: NOTE_ID, content: oldContent });
+    await waitFor(() => $('history-restored') !== null);
+    expect($('history-restored')?.textContent).toContain('Restored');
   });
 });

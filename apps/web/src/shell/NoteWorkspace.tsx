@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAssetsStore } from '../assets';
 import { MarkdownEditor } from '../editor/MarkdownEditor';
+import { HistoryDialog } from '../history';
+import {
+  BacklinksList,
+  backlinksFor,
+  useBacklinkIndex,
+  useWikiCompletions,
+  useWikiTargets,
+} from '../links';
 import {
   composeDocument,
   deriveTitle,
@@ -56,14 +64,36 @@ function ViewModeToggle() {
   );
 }
 
+function HistoryIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      className="h-5 w-5"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+      <path d="M3 3v5h5" />
+      <path d="M12 7v5l3 2" />
+    </svg>
+  );
+}
+
 export function NoteWorkspace() {
   const { engine, assets } = useAppContext();
   const notes = useNotesStoreApi();
-  const { deleteNote, restoreNote } = useNoteActions();
+  const { createNote, deleteNote, restoreNote } = useNoteActions();
   const selectedNote = useNotesStore((state) => state.selectedNote);
   const selectedId = useNotesStore((state) => state.selectedId);
   const viewMode = useNotesStore((state) => state.viewMode);
   const assetVersion = useAssetsStore((state) => state.version);
+  const wikiTargets = useWikiTargets();
+  const wikiCompletions = useWikiCompletions();
+  const backlinkIndex = useBacklinkIndex();
 
   const noteId = selectedNote?.id ?? null;
   const notePath = selectedNote?.path ?? '';
@@ -75,10 +105,14 @@ export function NoteWorkspace() {
 
   const [titleDraft, setTitleDraft] = useState('');
   const [renameError, setRenameError] = useState<string | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [backlinksOpen, setBacklinksOpen] = useState<boolean | null>(null);
 
   useEffect(() => {
     setTitleDraft(currentStem);
     setRenameError(null);
+    setHistoryOpen(false);
+    setBacklinksOpen(null);
   }, [noteId, currentStem]);
 
   const handleBodyChange = useCallback(
@@ -150,6 +184,66 @@ export function NoteWorkspace() {
       void state.select(target.id);
     },
     [engine, notes],
+  );
+
+  const handleCreateFromWiki = useCallback(
+    (title: string) => {
+      void createNote(folderPath, { title });
+    },
+    [createNote, folderPath],
+  );
+
+  const handleRestoreRevision = useCallback(
+    async (revisionContent: string): Promise<void> => {
+      const current = notes.getState().selectedNote;
+      if (!current || current.deletedAt !== null || !engine) {
+        throw new Error('Not connected.');
+      }
+      const { frontmatter, body } = parseDocument(revisionContent);
+      const title = deriveTitle(frontmatter, body, current.path);
+      notes.getState().applyLocalEdit(current.id, revisionContent, title);
+      try {
+        await engine.edit(current.id, revisionContent, { title });
+        await engine.flush();
+      } finally {
+        notes.getState().localEditSettled();
+      }
+    },
+    [engine, notes],
+  );
+
+  const backlinks = useMemo(
+    () => (notePath === '' ? [] : backlinksFor(notePath, backlinkIndex, wikiTargets)),
+    [notePath, backlinkIndex, wikiTargets],
+  );
+  const backlinksExpanded = backlinksOpen ?? backlinks.length > 0;
+
+  const renderHistoryPreview = useCallback(
+    (markdown: string) => (
+      <MarkdownPreview
+        markdown={markdown}
+        basePath={folderPath}
+        resolveAsset={resolveAsset}
+        onAssetMissing={handleAssetMissing}
+        onOpenNote={(vaultPath) => {
+          setHistoryOpen(false);
+          handleOpenNote(vaultPath);
+        }}
+        wikiTargets={wikiTargets}
+        onCreateNote={(title) => {
+          setHistoryOpen(false);
+          handleCreateFromWiki(title);
+        }}
+      />
+    ),
+    [
+      folderPath,
+      resolveAsset,
+      handleAssetMissing,
+      handleOpenNote,
+      handleCreateFromWiki,
+      wikiTargets,
+    ],
   );
 
   const commitRename = useCallback(async () => {
@@ -228,6 +322,8 @@ export function NoteWorkspace() {
       resolveAsset={resolveAsset}
       onAssetMissing={handleAssetMissing}
       onOpenNote={handleOpenNote}
+      wikiTargets={wikiTargets}
+      onCreateNote={handleCreateFromWiki}
     />
   );
 
@@ -309,6 +405,17 @@ export function NoteWorkspace() {
             </button>
           ) : (
             <>
+              <button
+                type="button"
+                data-testid="history-open"
+                title="History"
+                aria-label="History"
+                disabled={!engine}
+                onClick={() => setHistoryOpen(true)}
+                className="inline-flex h-11 w-11 items-center justify-center rounded-full text-fg-secondary hover:bg-hover hover:text-fg disabled:opacity-40"
+              >
+                <HistoryIcon />
+              </button>
               <ViewModeToggle />
               <button
                 type="button"
@@ -323,6 +430,34 @@ export function NoteWorkspace() {
           )}
         </div>
       </header>
+
+      {!trashed && (
+        <div
+          data-testid="backlinks-strip"
+          className="flex shrink-0 flex-col border-b border-line bg-subtle"
+        >
+          <button
+            type="button"
+            data-testid="backlinks-toggle"
+            aria-expanded={backlinksExpanded}
+            onClick={() => setBacklinksOpen(!backlinksExpanded)}
+            className="flex h-9 items-center gap-1.5 px-4 text-left text-xs font-semibold text-fg-secondary hover:bg-hover hover:text-fg"
+          >
+            <span
+              aria-hidden="true"
+              className={`text-[10px] transition-transform ${backlinksExpanded ? 'rotate-90' : ''}`}
+            >
+              ▸
+            </span>
+            Backlinks ({backlinks.length})
+          </button>
+          {backlinksExpanded && (
+            <div className="px-4 pb-2 [&_h3]:hidden">
+              <BacklinksList notePath={notePath} onOpenNote={handleOpenNote} />
+            </div>
+          )}
+        </div>
+      )}
 
       {trashed ? (
         <div className="flex min-h-0 flex-1 flex-col" data-testid="trash-preview">
@@ -349,6 +484,7 @@ export function NoteWorkspace() {
                 documentKey={selectedNote.id}
                 onSave={handleSave}
                 {...(engine ? { uploadAsset: handleUpload } : {})}
+                wikiCompletions={wikiCompletions}
               />
             </section>
           }
@@ -361,6 +497,17 @@ export function NoteWorkspace() {
               {preview}
             </section>
           }
+        />
+      )}
+
+      {!trashed && (
+        <HistoryDialog
+          open={historyOpen}
+          onClose={() => setHistoryOpen(false)}
+          noteId={selectedNote.id}
+          currentContent={selectedNote.content}
+          renderPreview={renderHistoryPreview}
+          onRestore={handleRestoreRevision}
         />
       )}
     </section>

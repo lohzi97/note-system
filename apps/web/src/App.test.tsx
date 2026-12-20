@@ -837,6 +837,112 @@ describe('App', () => {
     expect(container.querySelector('[data-testid="update-install"]')).toBeNull();
   });
 
+  it('opens History, diffs the oldest revision and restores it through the engine', async () => {
+    const noteId = '11111111-1111-4111-8111-111111111111';
+    const current = '---\ntitle: Hello\n---\n# Hello\n\ncurrent text\n';
+    const oldest = '---\ntitle: Hello\n---\n# Hello\n\nold text\n';
+    await store.applyRemote(
+      makeNote({
+        id: noteId,
+        path: 'notes/hello.md',
+        title: 'Hello',
+        rev: 3,
+        content: current,
+      }),
+    );
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const json = (body: unknown): Response =>
+        new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      if (url.endsWith(`/api/v1/notes/${noteId}/history`)) {
+        return json({
+          note: {
+            id: noteId,
+            path: 'notes/hello.md',
+            title: 'Hello',
+            rev: 3,
+            hash: 'c'.repeat(64),
+            size: current.length,
+            createdAt: '2026-12-19T10:00:00.000Z',
+            updatedAt: '2026-12-19T10:02:00.000Z',
+            deletedAt: null,
+          },
+          revisions: [
+            {
+              rev: 3,
+              hash: 'c'.repeat(64),
+              size: current.length,
+              changedAt: '2026-12-19T10:02:00.000Z',
+            },
+            {
+              rev: 1,
+              hash: 'a'.repeat(64),
+              size: oldest.length,
+              changedAt: '2026-12-19T10:00:00.000Z',
+            },
+          ],
+        });
+      }
+      if (url.endsWith(`/api/v1/notes/${noteId}/revisions/1`)) {
+        return json({
+          rev: 1,
+          hash: 'a'.repeat(64),
+          size: oldest.length,
+          changedAt: '2026-12-19T10:00:00.000Z',
+          content: oldest,
+        });
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const engine = await render();
+    await waitFor(() => container.querySelector('[data-testid="note-workspace"]') !== null);
+    const historyButton = container.querySelector<HTMLButtonElement>(
+      '[data-testid="history-open"]',
+    );
+    expect(historyButton?.getAttribute('aria-label')).toBe('History');
+    expect(historyButton?.getAttribute('title')).toBe('History');
+    expect(historyButton?.className).toContain('h-11');
+    expect(historyButton?.className).toContain('w-11');
+
+    await act(async () => {
+      historyButton?.click();
+      await flush();
+    });
+    await waitFor(() => document.querySelector('[data-testid="history-dialog"]') !== null);
+    await waitFor(() => document.querySelector('[data-testid="history-rev-1"]') !== null);
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[data-testid="history-rev-1"]')?.click();
+      await flush();
+    });
+    await waitFor(() => document.querySelector('[data-testid="history-diff"]') !== null);
+    const diff = document.querySelector('[data-testid="history-diff"]');
+    expect(diff?.querySelector('[data-diff="removed"]')?.textContent).toContain('old text');
+    expect(diff?.querySelector('[data-diff="added"]')?.textContent).toContain('current text');
+
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[data-testid="history-restore"]')?.click();
+      await flush();
+    });
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[data-testid="history-restore-confirm"]')?.click();
+      await flush();
+    });
+    await waitFor(() => engine.calls.edit.length === 1);
+    expect(engine.calls.edit[0]).toMatchObject({ id: noteId, content: oldest });
+    await waitFor(() => document.querySelector('[data-testid="history-restored"]') !== null);
+
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[data-testid="history-close"]')?.click();
+      await flush();
+    });
+    await waitFor(() => document.querySelector('[data-testid="history-dialog"]') === null);
+  });
+
   describe('on a phone viewport', () => {
     beforeEach(() => {
       mockMatchMedia(true);

@@ -1,8 +1,11 @@
 import { useCallback } from 'react';
 import {
+  composeDocument,
   newNoteDocument,
+  parseDocument,
   randomUuid,
   sanitizeFolderPath,
+  sanitizeName,
   stem,
   uniquePath,
   useNotesStoreApi,
@@ -12,7 +15,8 @@ import { useAppContext } from '../state';
 
 export interface NoteActions {
   selectNote(id: string): Promise<void>;
-  createNote(folder?: string): Promise<string | null>;
+  /** Creates a note in `folder`; a `title` names the file and frontmatter instead of "Untitled". */
+  createNote(folder?: string, options?: { title?: string }): Promise<string | null>;
   createFolder(rawName: string): Promise<boolean>;
   deleteNote(id: string): Promise<void>;
   restoreNote(id: string): Promise<void>;
@@ -32,17 +36,24 @@ export function useNoteActions(): NoteActions {
   );
 
   const createNote = useCallback(
-    async (folder?: string): Promise<string | null> => {
+    async (folder?: string, options?: { title?: string }): Promise<string | null> => {
       if (!engine) return null;
       const state = notes.getState();
       const targetFolder = folder ?? state.currentFolder;
       const existing = state.summaries
         .filter((summary) => summary.deletedAt === null)
         .map((summary) => summary.path);
-      const path = uniquePath(existing, targetFolder, 'Untitled.md');
+      const requestedTitle = options?.title?.trim() ?? '';
+      const baseName = requestedTitle === '' ? 'Untitled.md' : `${sanitizeName(requestedTitle)}.md`;
+      const path = uniquePath(existing, targetFolder, baseName);
       const id = randomUuid();
-      const content = newNoteDocument(path, new Date(), id);
-      const created = await engine.create(path, content, { title: stem(path), id });
+      const title = requestedTitle === '' ? stem(path) : requestedTitle;
+      let content = newNoteDocument(path, new Date(), id);
+      if (title !== stem(path)) {
+        const { frontmatter, body } = parseDocument(content);
+        content = composeDocument({ ...frontmatter, title }, body);
+      }
+      const created = await engine.create(path, content, { title, id });
       state.setSearchQuery('');
       state.setView('notes');
       await notes.getState().select(created.id);

@@ -17,6 +17,8 @@ import {
   previewBody,
   recordLatency,
   restBootstrap,
+  restNoteHistory,
+  restNoteRevision,
   selectNote,
   waitForServer,
 } from './helpers';
@@ -386,7 +388,7 @@ test('9. reload keeps settings, notes and the selected note', async ({ browser }
 
 test('10. PWA manifest and icons are served', async ({ request }) => {
   // Icons from the Vite dev server (apps/web/public).
-  for (const icon of ['pwa-256x256.png', 'pwa-512x512.png']) {
+  for (const icon of ['pwa-192x192.png', 'pwa-256x256.png', 'pwa-512x512.png']) {
     const response = await request.get(`/${icon}`);
     expect(response.status(), `${icon} status`).toBe(200);
     expect(response.headers()['content-type'], `${icon} content-type`).toContain('image/png');
@@ -434,7 +436,11 @@ test('10. PWA manifest and icons are served', async ({ request }) => {
     };
     expect(manifest.name).toBe('Notes');
     expect(manifest.display).toBe('standalone');
-    expect(manifest.icons.map((icon) => icon.src)).toEqual(['pwa-256x256.png', 'pwa-512x512.png']);
+    expect(manifest.icons.map((icon) => icon.src)).toEqual([
+      'pwa-192x192.png',
+      'pwa-256x256.png',
+      'pwa-512x512.png',
+    ]);
     for (const icon of manifest.icons) {
       const iconResponse = await fetch(`${base}/${icon.src}`);
       expect(iconResponse.status, `${icon.src} in build status`).toBe(200);
@@ -445,6 +451,114 @@ test('10. PWA manifest and icons are served', async ({ request }) => {
       staticServer.close((error) => (error ? rejectClose(error) : resolveClose())),
     );
   }
+});
+
+test('11. history lists the revisions, diffs the oldest and restores it at a new rev', async ({
+  browser,
+}) => {
+  const a = await openDevice(browser);
+  await connect(a.page);
+
+  await a.page.getByTestId('new-note-button').click();
+  const workspace = a.page.getByTestId('note-workspace');
+  await expect(workspace).toBeVisible();
+  const noteId = await workspace.getAttribute('data-note-id');
+  expect(noteId).toBeTruthy();
+  const id = noteId ?? '';
+
+  // Wait for the creation put before typing so the edits become separate revisions.
+  const created = await waitForServer(
+    (snapshot) => snapshot.notes.some((note) => note.id === id),
+    10_000,
+    'new note on the server',
+  );
+  const creationRev = created.snapshot.notes.find((note) => note.id === id)?.rev ?? 0;
+  expect(creationRev).toBeGreaterThan(0);
+
+  const editor = editorContent(a.page);
+  await editor.click();
+  await a.page.keyboard.type('# History test');
+  await a.page.keyboard.press('Enter');
+  await a.page.keyboard.type('first line');
+  const firstEdit = await waitForServer(
+    (snapshot) =>
+      (snapshot.notes.find((note) => note.id === id)?.content ?? '').includes('first line'),
+    5_000,
+    'first edit on the server',
+  );
+  const firstRev = firstEdit.snapshot.notes.find((note) => note.id === id)?.rev ?? 0;
+  expect(firstRev).toBeGreaterThan(creationRev);
+
+  await a.page.keyboard.press('Control+End');
+  await a.page.keyboard.press('Enter');
+  await a.page.keyboard.type('second line');
+  const secondEdit = await waitForServer(
+    (snapshot) =>
+      (snapshot.notes.find((note) => note.id === id)?.content ?? '').includes('second line'),
+    5_000,
+    'second edit on the server',
+  );
+  const latestRev = secondEdit.snapshot.notes.find((note) => note.id === id)?.rev ?? 0;
+  expect(latestRev).toBeGreaterThan(firstRev);
+
+  // The API lists all three revisions newest first, including the current one.
+  const history = await restNoteHistory(id);
+  expect(history.revisions.map((revision) => revision.rev)).toEqual([
+    latestRev,
+    firstRev,
+    creationRev,
+  ]);
+  expect(history.note.rev).toBe(latestRev);
+  const oldest = await restNoteRevision(id, creationRev);
+
+  await a.page.getByTestId('history-open').click();
+  const dialog = a.page.getByTestId('history-dialog');
+  await expect(dialog).toBeVisible();
+  const revisionRows = dialog.locator('[data-testid^="history-rev-"]');
+  await expect(revisionRows).toHaveCount(3);
+  await expect(
+    dialog.getByTestId(`history-rev-${latestRev}`).getByTestId('history-current'),
+  ).toBeVisible();
+
+  await dialog.getByTestId(`history-rev-${creationRev}`).click();
+  const diff = a.page.getByTestId('history-diff');
+  await expect(diff).toBeVisible();
+  await expect(diff.locator('[data-diff="added"]', { hasText: 'second line' })).toBeVisible();
+  await expect(diff.locator('[data-diff="added"]', { hasText: 'first line' })).toBeVisible();
+  await expect(diff.locator('[data-diff="removed"]').first()).toBeVisible();
+
+  // Preview toggle renders the revision body without its frontmatter.
+  await dialog.getByTestId(`history-rev-${firstRev}`).click();
+  await expect(diff.locator('[data-diff="added"]', { hasText: 'second line' })).toBeVisible();
+  await dialog.getByTestId('history-mode-preview').click();
+  await expect(a.page.getByTestId('history-preview')).toContainText('first line');
+  await expect(a.page.getByTestId('history-preview')).not.toContainText('second line');
+  await dialog.getByTestId('history-mode-diff').click();
+  await dialog.getByTestId(`history-rev-${creationRev}`).click();
+  await expect(diff).toBeVisible();
+  await expect(diff.locator('[data-diff="added"]', { hasText: 'second line' })).toBeVisible();
+
+  await dialog.getByTestId('history-restore').click();
+  await dialog.getByTestId('history-restore-confirm').click();
+  await expect(dialog.getByTestId('history-restored')).toHaveText('Restored');
+
+  // The restored content lands as a new revision; the old content is unchanged.
+  const restored = await waitForServer(
+    (snapshot) => {
+      const note = snapshot.notes.find((item) => item.id === id);
+      return note !== undefined && note.rev > latestRev && note.content === oldest.content;
+    },
+    5_000,
+    'restored revision on the server',
+  );
+  const restoredNote = restored.snapshot.notes.find((item) => item.id === id);
+  expect(restoredNote?.content).toBe(oldest.content);
+  expect(restoredNote?.content ?? '').not.toContain('second line');
+  expect(restoredNote?.rev ?? 0).toBeGreaterThan(latestRev);
+  expect((await restNoteRevision(id, latestRev)).content).toContain('second line');
+
+  await dialog.getByTestId('history-close').click();
+  await expect(dialog).toHaveCount(0);
 });
 
 // Scenario 11 (WebSocket reconnect after a server restart) is intentionally skipped: Playwright's
