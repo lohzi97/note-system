@@ -294,6 +294,9 @@ setup card, and screenshot/inspect. `PORT=8788` avoids colliding with the Playwr
   `TAURI_SIGNING_PRIVATE_KEY=~/.android/notes/notes-updater.key` and empty password;
   bundles are named `NoteSy_<v>_amd64.deb` / `NoteSy_<v>_amd64.AppImage` (the publish script
   picks them by version, not by product name);
+  after a Linux `tauri build` run `scripts/fix-deb-package-name.sh <NoteSy_<v>_amd64.deb>` —
+  Tauri kebab-cases `productName` (`NoteSy` → `note-sy`), so the script rewrites `Package: notes`
+  and re-signs the `.deb` (a package rename breaks upgrades of installed `notes` packages);
   `scripts/publish-updates.sh --version <v> --from <bundle> --out /tmp/notes-updates --dry-run`
   then `--push`; verify `https://notes.lohzi.com/updates/latest.json`. `0.1.0` cannot auto-update;
   one manual install of `>= 0.2.1` is required.

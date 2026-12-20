@@ -73,6 +73,8 @@ export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
 pnpm --filter @notes/web tauri build --bundles deb,appimage
 ```
 
+**Mandatory:** after `tauri build`, run `scripts/fix-deb-package-name.sh apps/web/src-tauri/target/release/bundle/deb/NoteSy_<v>_amd64.deb` — Tauri kebab-cases `productName` (`NoteSy` → `note-sy`), and a package rename breaks in-app upgrades of existing `notes` installs; the script rewrites `Package: notes` and re-signs the `.deb`.
+
 Artifacts land in `apps/web/src-tauri/target/release/bundle/` (or
 `$CARGO_TARGET_DIR/release/bundle/` when `CARGO_TARGET_DIR` is set):
 
