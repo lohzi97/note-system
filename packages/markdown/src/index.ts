@@ -3,8 +3,10 @@ import MarkdownIt from 'markdown-it';
 import type { RuleBlock } from 'markdown-it/lib/parser_block.mjs';
 import type { RuleInline } from 'markdown-it/lib/parser_inline.mjs';
 import { createHighlighter, type BundledLanguage, type Highlighter } from 'shiki';
+import { wikiLinks } from './wiki';
 
 export { isRelativeTarget, resolveRelativeLink } from './links';
+export type { WikiLinkMeta } from './wiki';
 
 export type MarkdownTheme = 'light' | 'dark';
 
@@ -203,6 +205,7 @@ function createRenderer(highlight?: HighlightCode): MarkdownIt {
   });
   md.use(taskLists);
   md.use(math);
+  md.use(wikiLinks);
 
   md.renderer.rules.fence = (tokens, idx) => {
     const token = tokens[idx];
@@ -229,6 +232,44 @@ const defaultRenderer = createRenderer();
 
 export function renderMarkdown(md: string): string {
   return defaultRenderer.render(md);
+}
+
+export interface WikiLinkReference {
+  target: string;
+  alias?: string;
+}
+
+interface WikiToken {
+  type: string;
+  meta: unknown;
+  children?: readonly WikiToken[] | null;
+}
+
+/**
+ * Extracts the wiki links from markdown using the same parser and rules as the
+ * renderer, so code spans/fences and escaped brackets are skipped identically.
+ */
+export function extractWikiLinks(markdown: string): WikiLinkReference[] {
+  const tokens = defaultRenderer.parse(markdown, {}) as unknown as readonly WikiToken[];
+  const links: WikiLinkReference[] = [];
+  const visit = (list: readonly WikiToken[] | null | undefined): void => {
+    if (!list) return;
+    for (const token of list) {
+      if (token.type === 'wiki_link') {
+        const meta = token.meta as { target?: unknown; alias?: unknown } | null | undefined;
+        if (typeof meta?.target === 'string' && meta.target !== '') {
+          links.push(
+            typeof meta.alias === 'string' && meta.alias !== ''
+              ? { target: meta.target, alias: meta.alias }
+              : { target: meta.target },
+          );
+        }
+      }
+      visit(token.children);
+    }
+  };
+  visit(tokens);
+  return links;
 }
 
 let highlighterPromise: Promise<Highlighter> | undefined;

@@ -71,4 +71,56 @@ describe('patchRenderedLinks', () => {
     expect(anchors[1]?.getAttribute('rel')).toBe('noopener');
     expect(anchors[2]?.hasAttribute('target')).toBe(false);
   });
+
+  it('resolves wiki links against targets and marks missing ones', () => {
+    const root = render(
+      [
+        '<a class="wiki-link" data-wiki-target="Target" href="#wiki:Target">Target</a>',
+        '<a class="wiki-link" data-wiki-target="Other Title" href="#wiki:Other%20Title">Alias</a>',
+        '<a class="wiki-link" data-wiki-target="Missing" href="#wiki:Missing">Missing</a>',
+      ].join(''),
+    );
+    patchRenderedLinks(root, {
+      basePath: '',
+      resolveAsset: undefined,
+      onAssetMissing: undefined,
+      reportedMissing: new Set(),
+      wikiTargets: [
+        { path: 'Folder/Target.md', title: 'Target' },
+        { path: 'Elsewhere/Other.md', title: 'Other Title' },
+      ],
+    });
+    const anchors = Array.from(root.querySelectorAll<HTMLAnchorElement>('a.wiki-link'));
+    expect(anchors[0]?.dataset.notePath).toBe('Folder/Target.md');
+    expect(anchors[0]?.classList.contains('wiki-link-missing')).toBe(false);
+    expect(anchors[1]?.dataset.notePath).toBe('Elsewhere/Other.md');
+    expect(anchors[2]?.hasAttribute('data-note-path')).toBe(false);
+    expect(anchors[2]?.classList.contains('wiki-link-missing')).toBe(true);
+  });
+
+  it('re-resolves wiki links idempotently when targets change', () => {
+    const root = render(
+      '<a class="wiki-link" data-wiki-target="Target" href="#wiki:Target">Target</a>',
+    );
+    const options = {
+      basePath: '',
+      resolveAsset: undefined,
+      onAssetMissing: undefined,
+      reportedMissing: new Set<string>(),
+    };
+    patchRenderedLinks(root, options);
+    const anchor = root.querySelector<HTMLAnchorElement>('a.wiki-link');
+    expect(anchor?.classList.contains('wiki-link-missing')).toBe(true);
+
+    patchRenderedLinks(root, {
+      ...options,
+      wikiTargets: [{ path: 'Target.md', title: 'Target' }],
+    });
+    expect(anchor?.dataset.notePath).toBe('Target.md');
+    expect(anchor?.classList.contains('wiki-link-missing')).toBe(false);
+
+    patchRenderedLinks(root, options);
+    expect(anchor?.hasAttribute('data-note-path')).toBe(false);
+    expect(anchor?.classList.contains('wiki-link-missing')).toBe(true);
+  });
 });

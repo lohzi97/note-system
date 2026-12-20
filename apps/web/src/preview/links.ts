@@ -1,4 +1,5 @@
 import { isRelativeTarget, resolveRelativeLink } from '@notes/markdown';
+import { resolveWikiTarget, type WikiTarget } from '../links/resolve';
 
 export interface PatchLinksOptions {
   /** Folder of the current note inside the vault (`""` for the root). */
@@ -7,6 +8,8 @@ export interface PatchLinksOptions {
   onAssetMissing: ((vaultPath: string) => void) | undefined;
   /** Vault paths already reported through `onAssetMissing` for this preview. */
   reportedMissing: Set<string>;
+  /** Active notes that `[[wiki links]]` resolve against; missing targets get a class. */
+  wikiTargets?: readonly WikiTarget[] | undefined;
 }
 
 export function isNotePath(vaultPath: string): boolean {
@@ -25,18 +28,32 @@ export function isNotePath(vaultPath: string): boolean {
  *   `data-note-path` for the click handler; other files (pdf, …) are treated like
  *   images. External `http(s)` links open in a new tab; `mailto:` and other
  *   schemes are untouched.
+ * - `a.wiki-link`: the raw `data-wiki-target` resolves against `wikiTargets`;
+ *   resolved links are marked with `data-note-path`, unresolved ones get
+ *   `wiki-link-missing` (dashed underline) so the click handler can create them.
  *
  * Idempotent: running it again over the same DOM recomputes everything from the
  * original target, so changed `basePath`/`resolveAsset` values are picked up.
  */
 export function patchRenderedLinks(root: HTMLElement, options: PatchLinksOptions): void {
-  const { basePath, resolveAsset, onAssetMissing, reportedMissing } = options;
+  const { basePath, resolveAsset, onAssetMissing, reportedMissing, wikiTargets } = options;
 
   const reportMissing = (vaultPath: string): void => {
     if (reportedMissing.has(vaultPath)) return;
     reportedMissing.add(vaultPath);
     onAssetMissing?.(vaultPath);
   };
+
+  for (const anchor of root.querySelectorAll<HTMLAnchorElement>('a.wiki-link')) {
+    const resolved = resolveWikiTarget(anchor.dataset.wikiTarget ?? '', wikiTargets ?? []);
+    if (resolved) {
+      anchor.dataset.notePath = resolved.path;
+      anchor.classList.remove('wiki-link-missing');
+    } else {
+      delete anchor.dataset.notePath;
+      anchor.classList.add('wiki-link-missing');
+    }
+  }
 
   for (const image of root.querySelectorAll<HTMLImageElement>('img[src]')) {
     const original = image.dataset.originalSrc ?? image.getAttribute('src') ?? '';

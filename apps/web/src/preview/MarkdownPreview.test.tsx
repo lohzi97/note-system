@@ -261,4 +261,96 @@ describe('MarkdownPreview', () => {
     });
     expect(preview.scrollTop).toBe(0);
   });
+
+  it('resolves wiki links with aliases, precedence and missing styling', async () => {
+    await act(async () => {
+      root.render(
+        <MarkdownPreview
+          markdown={'[[Same]] [[Z/Target]] [[other title]] [[Basename]] [[Nowhere|Alias Text]]'}
+          wikiTargets={[
+            { path: 'Z/Target.md', title: 'Same' },
+            { path: 'A/Target.md', title: 'Same' },
+            { path: 'Other/Note.md', title: 'Other Title' },
+            { path: 'B/Basename.md', title: 'First' },
+            { path: 'A/Basename.md', title: 'Second' },
+          ]}
+        />,
+      );
+    });
+
+    await waitForElement<HTMLAnchorElement>(container, 'a.wiki-link[data-note-path]');
+    const anchors = Array.from(container.querySelectorAll<HTMLAnchorElement>('a.wiki-link'));
+    expect(anchors).toHaveLength(5);
+    expect(anchors.map((anchor) => anchor.dataset.notePath)).toEqual([
+      'A/Target.md',
+      'Z/Target.md',
+      'Other/Note.md',
+      'A/Basename.md',
+      undefined,
+    ]);
+    expect(anchors[4]?.textContent).toBe('Alias Text');
+    expect(anchors[4]?.classList.contains('wiki-link-missing')).toBe(true);
+    expect(anchors[0]?.classList.contains('wiki-link-missing')).toBe(false);
+  }, 20_000);
+
+  it('opens resolved wiki links and creates missing ones through the callbacks', async () => {
+    const onOpenNote = vi.fn();
+    const onCreateNote = vi.fn();
+    await act(async () => {
+      root.render(
+        <MarkdownPreview
+          markdown={'[[Target|Go]] and [[Missing]]'}
+          wikiTargets={[{ path: 'Folder/Target.md', title: 'Target' }]}
+          onOpenNote={onOpenNote}
+          onCreateNote={onCreateNote}
+        />,
+      );
+    });
+
+    const resolved = await waitForElement<HTMLAnchorElement>(
+      container,
+      'a.wiki-link[data-note-path]',
+    );
+    const missing = container.querySelector<HTMLAnchorElement>('a.wiki-link-missing');
+    if (!missing) throw new Error('Missing wiki link was not marked');
+
+    let notPrevented = true;
+    await act(async () => {
+      notPrevented = resolved.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, cancelable: true }),
+      );
+    });
+    expect(notPrevented).toBe(false);
+    expect(onOpenNote).toHaveBeenCalledWith('Folder/Target.md');
+    expect(onCreateNote).not.toHaveBeenCalled();
+
+    await act(async () => {
+      notPrevented = missing.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, cancelable: true }),
+      );
+    });
+    expect(notPrevented).toBe(false);
+    expect(onCreateNote).toHaveBeenCalledWith('Missing');
+    expect(onOpenNote).toHaveBeenCalledTimes(1);
+  }, 20_000);
+
+  it('re-patches wiki links when wikiTargets arrives later', async () => {
+    const markdown = '[[Target]]';
+    await act(async () => {
+      root.render(<MarkdownPreview markdown={markdown} />);
+    });
+    const anchor = await waitForElement<HTMLAnchorElement>(container, 'a.wiki-link');
+    expect(anchor.classList.contains('wiki-link-missing')).toBe(true);
+
+    await act(async () => {
+      root.render(
+        <MarkdownPreview
+          markdown={markdown}
+          wikiTargets={[{ path: 'Folder/Target.md', title: 'Target' }]}
+        />,
+      );
+    });
+    await waitForCondition(() => anchor.dataset.notePath === 'Folder/Target.md');
+    expect(anchor.classList.contains('wiki-link-missing')).toBe(false);
+  }, 20_000);
 });

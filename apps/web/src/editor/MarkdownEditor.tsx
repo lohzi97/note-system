@@ -70,6 +70,8 @@ export interface MarkdownEditorProps {
   onViewChange?: (view: EditorView | null) => void;
   /** Receives the toolbar toggle state for external (mobile) toolbars. */
   onToolbarStateChange?: (state: EditorToolbarState) => void;
+  /** Notes offered after `[[`; absent/empty disables wiki-link completions. */
+  wikiCompletions?: Array<{ label: string; path: string }>;
 }
 
 const MONO_FONT =
@@ -247,6 +249,38 @@ const markdownCompletionSource: CompletionSource = (context: CompletionContext) 
   };
 };
 
+const WIKI_QUERY_PATTERN = /\[\[[^[\]|\n]*$/;
+
+function createCompletionSource(
+  getWikiCompletions: () => Array<{ label: string; path: string }> | undefined,
+): CompletionSource {
+  return (context: CompletionContext) => {
+    const match = context.matchBefore(WIKI_QUERY_PATTERN);
+    if (match) {
+      const wikiCompletions = getWikiCompletions();
+      if (!wikiCompletions || wikiCompletions.length === 0) return null;
+      return {
+        // `[[` stays in the document; the accepted title replaces only the typed query.
+        from: match.from + 2,
+        options: wikiCompletions.map((item) => ({
+          label: item.label,
+          detail: item.path,
+          type: 'text',
+          apply: (view, completion, from, to) => {
+            const insert = `${completion.label}]]`;
+            view.dispatch({
+              changes: { from, to, insert },
+              selection: { anchor: from + insert.length },
+              userEvent: 'input.complete',
+            });
+          },
+        })),
+      };
+    }
+    return markdownCompletionSource(context);
+  };
+}
+
 interface TextChange {
   from: number;
   to: number;
@@ -297,6 +331,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
       onScrollFraction,
       onViewChange,
       onToolbarStateChange,
+      wikiCompletions,
     },
     ref,
   ) {
@@ -308,6 +343,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
     const onScrollFractionRef = useRef(onScrollFraction);
     const onViewChangeRef = useRef(onViewChange);
     const onToolbarStateChangeRef = useRef(onToolbarStateChange);
+    const wikiCompletionsRef = useRef(wikiCompletions);
     const applyingExternalRef = useRef(false);
     const valueRef = useRef(value);
     const readOnlyRef = useRef(readOnly);
@@ -326,6 +362,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
     onScrollFractionRef.current = onScrollFraction;
     onViewChangeRef.current = onViewChange;
     onToolbarStateChangeRef.current = onToolbarStateChange;
+    wikiCompletionsRef.current = wikiCompletions;
     valueRef.current = value;
     readOnlyRef.current = readOnly;
     placeholderRef.current = placeholder;
@@ -373,7 +410,10 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
             EditorState.tabSize.of(2),
             bracketMatching(),
             closeBrackets(),
-            autocompletion({ override: [markdownCompletionSource], icons: false }),
+            autocompletion({
+              override: [createCompletionSource(() => wikiCompletionsRef.current)],
+              icons: false,
+            }),
             uploadsExtension,
             keymap.of([
               { key: 'Mod-b', run: toggleBold },

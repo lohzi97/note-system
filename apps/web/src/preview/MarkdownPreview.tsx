@@ -10,6 +10,7 @@ import type { MouseEvent } from 'react';
 import { renderMarkdownAsync, type MarkdownTheme } from '@notes/markdown';
 import '@notes/markdown/katex.css';
 import './markdown.css';
+import type { WikiTarget } from '../links/resolve';
 import { useThemeStore, type ResolvedTheme } from '../theme';
 import { patchRenderedLinks } from './links';
 
@@ -21,6 +22,10 @@ export interface MarkdownPreviewProps {
   resolveAsset?: (vaultPath: string) => string | undefined;
   onAssetMissing?: (vaultPath: string) => void;
   onOpenNote?: (vaultPath: string) => void;
+  /** Active notes that `[[wiki links]]` resolve against. */
+  wikiTargets?: WikiTarget[];
+  /** Called with the raw target when a missing `[[wiki link]]` is clicked. */
+  onCreateNote?: (title: string) => void;
   className?: string;
 }
 
@@ -159,7 +164,16 @@ function escapeHtml(text: string): string {
 
 export const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreviewProps>(
   function MarkdownPreview(
-    { markdown, basePath = '', resolveAsset, onAssetMissing, onOpenNote, className },
+    {
+      markdown,
+      basePath = '',
+      resolveAsset,
+      onAssetMissing,
+      onOpenNote,
+      wikiTargets,
+      onCreateNote,
+      className,
+    },
     ref,
   ) {
     const rootRef = useRef<HTMLDivElement>(null);
@@ -169,12 +183,14 @@ export const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreview
     const hasRenderedRef = useRef(false);
     const onAssetMissingRef = useRef(onAssetMissing);
     const onOpenNoteRef = useRef(onOpenNote);
+    const onCreateNoteRef = useRef(onCreateNote);
     const resolvedTheme = useThemeStore((state) => state.resolvedTheme);
     const hydratedThemeRef = useRef<ResolvedTheme>(resolvedTheme);
     const [html, setHtml] = useState('');
 
     onAssetMissingRef.current = onAssetMissing;
     onOpenNoteRef.current = onOpenNote;
+    onCreateNoteRef.current = onCreateNote;
 
     useImperativeHandle(
       ref,
@@ -237,6 +253,7 @@ export const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreview
         resolveAsset,
         onAssetMissing: (vaultPath) => onAssetMissingRef.current?.(vaultPath),
         reportedMissing: reportedMissingRef.current,
+        wikiTargets,
       });
       if (hydratedThemeRef.current !== resolvedTheme) {
         hydratedThemeRef.current = resolvedTheme;
@@ -252,7 +269,7 @@ export const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreview
       return () => {
         cancelled = true;
       };
-    }, [html, basePath, resolveAsset, resolvedTheme]);
+    }, [html, basePath, resolveAsset, resolvedTheme, wikiTargets]);
 
     const handleClick = (event: MouseEvent<HTMLDivElement>) => {
       const target = event.target;
@@ -260,9 +277,19 @@ export const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreview
       const anchor = target.closest('a');
       if (!anchor || !containerRef.current?.contains(anchor)) return;
       const notePath = anchor.dataset.notePath;
-      if (!notePath) return;
+      if (notePath) {
+        event.preventDefault();
+        onOpenNoteRef.current?.(notePath);
+        return;
+      }
+      if (!anchor.classList.contains('wiki-link')) return;
+      // Unresolved wiki links are "create on click" when a handler is provided;
+      // either way the `#wiki:` fragment must not navigate.
       event.preventDefault();
-      onOpenNoteRef.current?.(notePath);
+      if (anchor.classList.contains('wiki-link-missing')) {
+        const wikiTarget = anchor.dataset.wikiTarget ?? '';
+        if (wikiTarget !== '') onCreateNoteRef.current?.(wikiTarget);
+      }
     };
 
     const rootClassName = `markdown-preview h-full min-h-0 w-full min-w-0 overflow-y-auto${

@@ -1,4 +1,5 @@
 import { undo, undoDepth } from '@codemirror/commands';
+import { acceptCompletion, startCompletion } from '@codemirror/autocomplete';
 import { EditorView } from '@codemirror/view';
 import { act, createRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -12,6 +13,22 @@ function getView(container: HTMLElement): EditorView {
   const view = EditorView.findFromDOM(editor);
   if (!view) throw new Error('EditorView instance not found');
   return view;
+}
+
+async function waitForElement<T extends Element>(
+  container: HTMLElement,
+  selector: string,
+  timeoutMs = 3_000,
+): Promise<T> {
+  const start = Date.now();
+  for (;;) {
+    const element = container.querySelector<T>(selector);
+    if (element) return element;
+    if (Date.now() - start > timeoutMs) throw new Error(`Timed out waiting for ${selector}`);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+  }
 }
 
 const modKey = /Mac/.test(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
@@ -504,5 +521,104 @@ describe('MarkdownEditor', () => {
     });
     expect(onScrollFraction).toHaveBeenLastCalledWith(0.5);
     expect(handle.current?.getScrollFraction()).toBe(0.5);
+  });
+
+  it('completes wiki links after [[ with the title and closes the brackets', async () => {
+    const onChange = vi.fn();
+    await act(async () => {
+      root.render(
+        <MarkdownEditor
+          value="See [[Tar"
+          onChange={onChange}
+          hideToolbar
+          wikiCompletions={[
+            { label: 'Target Note', path: 'Notes/Target Note.md' },
+            { label: 'Other Note', path: 'Notes/Other Note.md' },
+          ]}
+        />,
+      );
+    });
+    const view = getView(container);
+    act(() => {
+      view.dispatch({ selection: { anchor: view.state.doc.length } });
+    });
+    act(() => {
+      startCompletion(view);
+    });
+    const label = await waitForElement<HTMLElement>(container, '.cm-completionLabel');
+    expect(label.textContent).toBe('Target Note');
+    expect(container.querySelector('.cm-completionDetail')?.textContent).toBe(
+      'Notes/Target Note.md',
+    );
+
+    // Completion ignores accept commands for interactionDelay (75 ms) after opening.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    });
+    act(() => {
+      expect(acceptCompletion(view)).toBe(true);
+    });
+    expect(view.state.doc.toString()).toBe('See [[Target Note]]');
+    expect(view.state.selection.main.head).toBe(view.state.doc.length);
+    expect(onChange).toHaveBeenLastCalledWith('See [[Target Note]]');
+  });
+
+  it('offers no completions after [[ when wikiCompletions is absent', async () => {
+    await act(async () => {
+      root.render(<MarkdownEditor value="See [[Tar" onChange={() => {}} hideToolbar />);
+    });
+    const view = getView(container);
+    act(() => {
+      view.dispatch({ selection: { anchor: view.state.doc.length } });
+    });
+    act(() => {
+      startCompletion(view);
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    });
+    expect(container.querySelector('.cm-tooltip-autocomplete')).toBeNull();
+    expect(view.state.doc.toString()).toBe('See [[Tar');
+  });
+
+  it('replaces only the typed wiki query and follows the latest completion list', async () => {
+    const onChange = vi.fn();
+    await act(async () => {
+      root.render(
+        <MarkdownEditor
+          value="[["
+          onChange={onChange}
+          hideToolbar
+          wikiCompletions={[{ label: 'Old', path: 'Old.md' }]}
+        />,
+      );
+    });
+    const view = getView(container);
+    await act(async () => {
+      root.render(
+        <MarkdownEditor
+          value="[["
+          onChange={onChange}
+          hideToolbar
+          wikiCompletions={[{ label: 'New', path: 'Folder/New.md' }]}
+        />,
+      );
+    });
+    act(() => {
+      view.dispatch({ selection: { anchor: view.state.doc.length } });
+    });
+    act(() => {
+      startCompletion(view);
+    });
+    const label = await waitForElement<HTMLElement>(container, '.cm-completionLabel');
+    expect(label.textContent).toBe('New');
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    });
+    act(() => {
+      expect(acceptCompletion(view)).toBe(true);
+    });
+    expect(view.state.doc.toString()).toBe('[[New]]');
+    expect(onChange).toHaveBeenLastCalledWith('[[New]]');
   });
 });

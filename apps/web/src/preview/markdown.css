@@ -93,6 +93,16 @@
   }
 }
 
+.markdown-body a.wiki-link {
+  text-decoration-thickness: 1px;
+}
+
+.markdown-body a.wiki-link-missing {
+  color: var(--prose-muted);
+  text-decoration: underline dashed;
+  text-underline-offset: 2px;
+}
+
 .markdown-body ul,
 .markdown-body ol {
   margin: 0.85em 0;
