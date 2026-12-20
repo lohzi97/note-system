@@ -1,8 +1,10 @@
 # Personal Note System — Build Plan
 
-Status: **v0.2 — decisions locked, being executed** · 2026-12-19 · Owner: lohzi
+Status: **v0.3 — Phases 0–5 complete; PWA v0.3.5 deployed, desktop 0.2.2 on the update feed** · 2026-12-20 · Owner: lohzi
 
 **Changes in v0.2:** all open decisions closed (§3); Notion export analysed and import moved into Phase 1 (§9); native-build preflight added (§12); execution model for subagent orchestration added (§13); `.tmp/` git-ignored; repo initialised.
+
+**Changes in v0.3:** current-state reconciliation after Phase 5 — backup sidecar (no CronJob), sudo -S stdin image import, Cloudflare/Origin CA facts marked done, preflight marked done, execution model updated with the emulator/production safety rule and ownership/concurrency conventions, roadmap outcomes and follow-ups, refreshed risks. History in the progress log below is unchanged.
 
 **Progress log**
 
@@ -54,7 +56,7 @@ Databases/properties, tag management UI, real-time multi-user collaboration, pub
 | 1 | Edit on device A → visible on device B within 3 s, no manual refresh | Playwright e2e with two browser contexts; manual check desktop ↔ phone |
 | 2 | Airplane-mode edit → reconnect → synced, nothing lost; concurrent edits → conflict copy, never silent overwrite | Sync-engine property tests + e2e |
 | 3 | Server vault is a plain folder of `.md` files (+ assets) | `kubectl cp` the PVC and open it in any editor |
-| 4 | Nightly backup lands in two places; restore drill documented | Restore last night's snapshot into a local container |
+| 4 | Nightly backup lands off-site (current live target: Hetzner Object Storage; a second home-server copy is an optional follow-up); restore drill documented | Restore last night's snapshot into a local container |
 | 5 | Usable on phone browser (PWA), Linux desktop app, Android APK | Install and daily-use for one week |
 | 6 | All 153 Notion notes + 82 assets imported with every image link resolving | Importer report (§9) |
 
@@ -69,7 +71,7 @@ Databases/properties, tag management UI, real-time multi-user collaboration, pub
 | Conflicts | A divergent edit stops automation on a merge/rebase conflict; a sync daemon must then guess. |
 | Mobile | Git libraries on Android/iOS are second-class; every device carries a full `.git`; file watchers race with index locks. |
 
-**Decision:** sync over HTTPS + WebSocket with a server-side revision log (§8). Git is used *only* by the server, nightly: one commit per day pushed to a private GitHub repo as a browsable offsite history. Clients never touch Git.
+**Decision:** sync over HTTPS + WebSocket with a server-side revision log (§8). Git is never part of the sync path; the backup sidecar can additionally push a nightly vault snapshot to a private GitHub repo (`GIT_REPO`, history browsing only) — supported by `backup.sh` but not enabled in the live Secret today. Clients never touch Git.
 
 ### 2.2 Flutter or Tauri? → TypeScript + Tauri v2 (locked).
 
@@ -80,7 +82,7 @@ Databases/properties, tag management UI, real-time multi-user collaboration, pub
 | Languages | TS everywhere; Rust only as thin shell glue | Dart everywhere |
 | Mobile maturity | Tauri 2 mobile works but is the least-trodden path | Mature plugin ecosystem on pub.dev |
 | Shared code with server | Protocol types, validation, and the **sync engine** shared 1:1 with the Node server | Would need a Dart server or a second language |
-| Existing fluency | Node/pnpm present; Rust toolchain must be installed (§12) | Flutter toolchain already installed |
+| Existing fluency | Node/pnpm present; Rust toolchain installed during preflight (§12) | Flutter toolchain already installed |
 
 The editor is the product, the web target is the stated safety net and Tauri gives it for free, and the hard part (sync engine) becomes a pure-TypeScript module tested once and shipped everywhere. Accepted cost: younger mobile shell — mitigated by the Phase 0 spike and the web app being the floor.
 
@@ -89,9 +91,9 @@ The editor is the product, the web target is the stated safety net and Tauri giv
 | # | Decision | Value |
 |---|----------|-------|
 | D1 | Stack | TypeScript everywhere; React 19 + Vite client; **Tauri v2** shells for desktop (Linux/Windows/macOS) and mobile (Android/iOS); same bundle served as a **PWA** at `https://notes.lohzi.com` |
-| D2 | Hub | **Hetzner k8s**, `https://notes.lohzi.com` (Ingress + cert-manager). Home server = restic backup target now, warm standby later. P2P/Syncthing is *not* the sync backbone (both peers must be online; no always-on hub; iOS via third-party) |
-| D3 | Auth | Single personal bearer token (`openssl rand -base64 48`), stored in a k8s `Secret`; clients keep it in the OS keychain (Tauri) or `localStorage` (web, behind TLS). No accounts, no signup endpoint |
-| D4 | Sync | WebSocket revision-ordered change stream; LWW with **conflict copies, never auto-merge** (v1); Git nightly on the server only |
+| D2 | Hub | **Hetzner k8s**, `https://notes.lohzi.com` (Ingress + Cloudflare Origin CA TLS `notes-tls`; no cert-manager). Home server = optional second restic target (supported by `backup.sh`, not configured yet), warm standby later. P2P/Syncthing is *not* the sync backbone (both peers must be online; no always-on hub; iOS via third-party) |
+| D3 | Auth | Single personal bearer token (`openssl rand -base64 48`), stored in a k8s `Secret`; clients keep it in the OS keychain (desktop Tauri) or `localStorage` (web and Android, behind TLS). No accounts, no signup endpoint |
+| D4 | Sync | WebSocket revision-ordered change stream; LWW with **conflict copies, never auto-merge** (v1); optional nightly git snapshot on the server only (supported, not configured in the live Secret) |
 | D5 | Editor | CodeMirror 6 source view + split/preview toggle; markdown-it + GFM, shiki, KaTeX, lazy Mermaid |
 | D6 | Storage | Plain files are canonical. Assets referenced by relative paths; may live beside the page (Notion layout) or under `attachments/<yyyy>/<mm>/` for new uploads. SQLite on the server is a **rebuildable index** |
 | D7 | iOS | Native build on the Intel MacBook (Xcode). Note: a free Apple ID signs apps for 7 days only; TestFlight needs the $99/yr programme. **PWA is the default iOS path**; native iOS only if weekly re-signing is acceptable |
@@ -108,27 +110,28 @@ flowchart LR
   end
 
   subgraph Hetzner k8s — notes.lohzi.com
-    IN[Ingress + TLS<br/>cert-manager]
+    IN[Ingress + TLS<br/>Cloudflare Origin CA]
     SVC[notes-server<br/>Node 24 · TS · Hono · ws<br/>serves PWA + /api + /ws]
     PVC[(PVC<br/>vault/*.md · SQLite index · revision blobs)]
-    BJ[restic CronJob<br/>nightly]
+    BJ[backup sidecar<br/>restic 03:00 MYT]
     SVC --- PVC
+    BJ -. read-only mount .-> PVC
     IN --> SVC
   end
 
-  HS[Home server<br/>restic repository]
-  OS[(Object storage<br/>restic repository)]
-  GH[(Private GitHub repo<br/>nightly git push)]
+  HS[Home server<br/>optional restic target]
+  OS[(Hetzner Object Storage<br/>restic repository)]
+  GH[(Private GitHub repo<br/>optional git snapshot)]
 
   W & D & M -- "HTTPS + WebSocket<br/>revision-ordered changes" --> IN
-  BJ --> HS
   BJ --> OS
-  BJ --> GH
+  BJ -. optional .-> HS
+  BJ -. optional .-> GH
 ```
 
-**One container** serves the static PWA, `/api/*` and `/ws` on the same origin — no CORS, one TLS cert, one Deployment. In development the Vite server proxies `/api` and `/ws` to `localhost:8787`.
+**One server container** serves the static PWA, `/api/*` and `/ws` on the same origin — one TLS cert, one Deployment; the `backup` sidecar shares the pod so it can mount the single-attach hcloud volume read-only. In development the Vite server proxies `/api` and `/ws` to `localhost:8787`.
 
-**Why the hub is on Hetzner:** "changes appear within seconds, wherever I am" needs an always-reachable endpoint with TLS already handled by the cluster ingress. The home server still earns its keep as a backup target and later warm standby.
+**Why the hub is on Hetzner:** "changes appear within seconds, wherever I am" needs an always-reachable endpoint with TLS already handled by the cluster ingress. The home server is the planned second restic target and later warm standby.
 
 ## 5. Tech stack
 
@@ -138,12 +141,12 @@ flowchart LR
 | Client UI | React 19 + Vite, Zustand, Tailwind v4; PWA manifest + service worker (`vite-plugin-pwa`) |
 | Editor | CodeMirror 6 (`@codemirror/lang-markdown`, autocomplete, search, commands) built directly |
 | Preview | `markdown-it` (+ GFM tables/strikethrough/task lists), `shiki`, `katex`, `mermaid` lazy-loaded; shared in `packages/markdown` |
-| Native shell | Tauri v2 — plugins `sql` (SQLite), `store`, `fs`, `dialog`, `opener`; `stronghold` (token) and `updater` added in Phase 3 |
-| Client storage | Desktop/mobile: SQLite via `tauri-plugin-sql`; Web: IndexedDB via Dexie; behind one `NoteStore` interface |
+| Native shell | Tauri v2 — plugins `sql`, `store`, `fs`, `dialog`, `opener`; desktop-only `updater`, `process`, `autostart`; inlined Android `theme` plugin (Kotlin `ThemePlugin`) for system bars; desktop token in the OS keychain via `keyring` |
+| Client storage | Dexie/IndexedDB on every target (web, desktop, Android) behind one `NoteStore` interface; the server SQLite file is only the rebuildable index |
 | Search | MiniSearch (client-side over the synced vault; ≈150 notes today, fine to ~10k) |
 | Server | Node 24 + TypeScript, **Hono** + `ws`, `better-sqlite3`, `zod`, `pino`; single replica (single writer keeps SQLite + PVC simple) |
 | Shared packages | `packages/protocol` (zod schemas/types), `packages/sync-engine` (pure TS), `packages/markdown` (render pipeline) |
-| Infra | Docker multi-stage image; Kustomize manifests (Namespace, Deployment, PVC, Secret, Ingress, NetworkPolicy, restic CronJob); local `pnpm check`; Healthchecks.io dead-man ping |
+| Infra | Docker multi-stage image; Kustomize manifests (Namespace, Deployment with backup sidecar, PVC, Ingress, NetworkPolicy); Secret sealed once with kubeseal (outside Kustomize); local `pnpm check`; optional Healthchecks.io dead-man ping |
 
 ## 6. Data model
 
@@ -171,7 +174,7 @@ source: notion
 ---
 ```
 
-**Server index (`notes` table):** `id` (uuid, stable across renames/moves), `path`, `title`, `rev` (server-assigned monotonic), `hash` (sha256 of file bytes), `size`, `created_at`, `updated_at`, `deleted_at` (tombstone; never hard-deleted until a 30-day purge job). Plus `revisions(note_id, rev, hash, size, changed_at)`, `changes(seq, rev, note_id, kind)` (the ordered feed clients replay), `assets(path, hash, size, mime)`.
+**Server index (`notes` table):** `id` (uuid, stable across renames/moves), `path`, `title`, `rev` (server-assigned monotonic), `hash` (sha256 of file bytes), `size`, `created_at`, `updated_at`, `deleted_at` (tombstone; a 30-day purge is implemented as the manual `notes-server purge` CLI and is not scheduled in the Deployment). Plus `revisions(note_id, rev, hash, size, changed_at)`, `changes(seq, rev, note_id, kind)` (the ordered feed clients replay), `assets(path, hash, size, mime)`.
 
 **Client local store:** same fields plus `base_rev` (revision an edit started from), `dirty` (unpushed), and one `cursor` (last server rev seen).
 
@@ -180,16 +183,22 @@ source: notion
 ## 7. Conflict and history policy
 
 - **Never auto-merge, never overwrite in v1.** If a `put` carries `baseRev != current rev` and different content, the server writes the client text to `<name> (conflict <YYYY-MM-DD HH-mm>).md` (new `id`, same folder), keeps the server version, returns both. Client shows a "Conflict copy created" banner. Browsing two files is a 10-second human task; a wrong auto-merge is a data-loss bug. (`diff3` / CRDT can be layered later because the stored form stays plain markdown.)
-- **Every accepted write is recoverable.** Each `put` stores a content-addressed blob; re-saving identical content costs nothing. Revisions older than 90 days compact to daily (first/last kept).
-- **Deletes are tombstones** for 30 days (trash UI), then purged; blobs keep the content for another 30 days.
+- **Every accepted write is recoverable.** Each `put` stores a content-addressed blob; re-saving identical content costs nothing. Revisions are retained (no automatic compaction yet; blobs are not garbage-collected).
+- **Deletes are tombstones** for 30 days and can be restored from Trash; older tombstones are removed only by the manual `notes-server purge` CLI (not scheduled) and there is no empty-trash UI yet.
 
 ## 8. Sync protocol
 
 ```
 Auth:  REST → Authorization: Bearer <token>
        WS   → first frame within 5 s: { t:"auth", token }  (browsers cannot set WS headers; keeps tokens out of URLs/logs)
+CORS:  /api/* reflects only the Tauri webview origins (tauri://localhost,
+       http(s)://tauri.localhost, capacitor://localhost); preflight runs before auth
 
 GET  /api/v1/bootstrap?since=<rev>   → { serverRev, notes:[...], tombstones:[...], assets:[...] }
+GET  /api/v1/health                   → { status, version }
+GET  /api/v1/notes/:id/history        → note + revision list
+GET  /api/v1/notes/:id/revisions/:rev → one revision's content
+GET  /api/v1/export                   → application/zip attachment (vault files)
 WS   /ws                              (subscribe after auth with { t:"sub", since:<rev> })
   C→S  { t:"put", note:{ id, path, content, baseRev, hash } }
   S→C  { t:"ack", id, rev, hash }
@@ -205,6 +214,7 @@ GET  /api/v1/assets/<path>            (served from vault, immutable by hash quer
 **Flow:** keystroke → local store write (`dirty`, `baseRev`) → **800 ms debounce** (also flush on note switch / blur / unload) → `put` → server writes atomically (`tmp` + `rename`), records revision, fans out `change` → other clients update the list; if the note is open and clean they hot-swap content preserving the cursor; if dirty they leave it and its own `put` will conflict. Reconnect uses exponential backoff (1 s → 30 s, jitter) and replays `since = cursor`. Typical end-to-end latency **< 1 s**, worst case ~3 s.
 
 **Version history UI** (Phase 5) lists revisions, diffs, and restores a blob as a new `put`.
+Implemented: the desktop dialog / mobile sheet shows a line diff, rendered preview and restores the selected revision as a new edit; `[[wiki links]]` with backlinks and Settings → Export vault are also live.
 
 ## 9. Notion import (`tools/notion-import`, runs in Phase 1)
 
@@ -228,41 +238,45 @@ Tags: IT, flutter
 4. Rewrite any internal `.md` links to the new filenames; report anything unresolved. Links to skipped CSVs are reported separately, not as errors. Code fences, inline code and template placeholders are never treated as links.
 5. **Skip the CSVs** (they are database indexes of pages already imported); list them in the report.
 6. Idempotent and `--dry-run`-able; report: pages read/written/skipped, assets copied, links rewritten/unresolved, collisions.
+7. Leading custom `Key: value` property blocks in the body (for example `Archive: No`, `Created: …`, `Date: …`) are moved into frontmatter `properties`; `Created`/`Last edited`/`Date` are mapped to the `created`/`updated` frontmatter fields. The same cleanup can be applied to an existing live vault with the importer's `apply` tool (`--source <seed-dir>`, dry-run by default; `--apply` sends `put` messages over the WebSocket only for notes whose path exists in the seed, so it is idempotent and reports conflicts).
 
-**Verification (passed 2026-12-19):** 153 in → 153 out; all 82 assets byte-identical (sha256); 80/80 image references resolve; 6 CSVs listed as skipped; re-run writes 0; 235 files in `/tmp/notion-vault-seed`.
+**Verification (passed 2026-12-19):** 153 in → 153 out; all 82 assets byte-identical (sha256); 80/80 image references resolve; 6 CSVs listed as skipped; re-run writes 0; 235 files in `/tmp/notion-vault-seed`. **Live property-line migration (2026-12-20):** 22 notes updated over the sync protocol, 0 conflicts, idempotent re-run = 0; all 131 untouched notes byte-identical to the seed.
 
-**Seeding the server:** the importer writes into the vault directory the local server uses in tests; for Hetzner, `kubectl cp` (or `kubectl exec -i … tar x`) the folder into the pod's PVC — documented in `runbooks/seed-vault.md`.
+**Seeding the server:** the importer writes into the vault directory the local server uses in tests; for Hetzner, `kubectl cp` (or `kubectl exec -i … tar x`) the folder into the pod's PVC — documented in `runbooks/seed-vault.md` (including the live `apply` flow).
 
 ## 10. Hosting, backups, security
 
-**Hetzner k8s (`infra/k8s/`, facts verified on the cluster 2026-12-19):** k3s on one node (`hummingfleet`, 157.180.94.154), `ingressClassName: nginx` (ingress-nginx), Sealed Secrets controller, two default StorageClasses so the vault `PVC` names `hcloud-volumes` explicitly (10 Gi RWO); `Namespace notes`; `Deployment` (1 replica, `strategy: Recreate`, `NOTES_TOKEN`, `NOTES_DATA_DIR=/data`, `NOTES_STATIC_DIR=/app/public`); `NetworkPolicy` ingress-only on 8787; secrets as a `SealedSecret` (`notes-env`) generated at deploy time with `kubeseal`. Probes: `/healthz` (liveness), `/readyz` (PVC writable + DB open). Image delivery mirrors glencourt-mc: `docker save notes-server:<tag> | ssh devhetzner "sudo k3s ctr images import -"` with `imagePullPolicy: IfNotPresent`.
+**Hetzner k8s (`infra/k8s/`, facts verified on the cluster 2026-12-20):** k3s on one node (`hummingfleet`, 157.180.94.154; k3s v1.36.2), `ingressClassName: nginx` (ingress-nginx), Sealed Secrets controller, two default StorageClasses so the vault `PVC` (`notes-data`, 10 Gi RWO, `hcloud-volumes`, bound) names its class explicitly; `Namespace notes`; `Deployment` `notes-server` (1 replica, `strategy: Recreate`, containers `server` + `backup`, images `notes-server:v0.3.5` / `notes-backup:v0.3.5`, `imagePullPolicy: IfNotPresent`, `NOTES_TOKEN` from `notes-env`, `NOTES_DATA_DIR=/data`, `NOTES_STATIC_DIR=/app/public`, `PORT=8787`, `LOG_LEVEL=info`); `NetworkPolicy` default-deny all ingress/egress, ingress on 8787 only from ingress-nginx, egress DNS + 443/22; the `notes-env` Secret is owned by the `SealedSecret` controller (keys today: `NOTES_TOKEN`, `RESTIC_REPOSITORY`, `RESTIC_PASSWORD`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`) and is deliberately not part of the kustomization. Probes: `/healthz` (liveness), `/readyz` (PVC writable + DB open). Image delivery mirrors glencourt-mc: local build, then `docker save <image>:<tag>` piped to `ssh devhetzner` where `sudo -S -p '' k3s ctr images import -` reads the sudo password as the first line of stdin (never in argv/env/logs); both tags then bump together in `infra/k8s/kustomization.yaml`.
 
-**Cloudflare (mirrors glencourt-mc, per its handoff doc):** the zone has a proxied wildcard `*.lohzi.com` CNAME → Cloudflare Tunnel (other apps) **and** a wildcard Access app enforcing email OTP. `notes.lohzi.com` therefore needs **two dashboard actions by the owner**: (1) DNS → proxied A record `notes` → `157.180.94.154` (an exact record overrides the wildcard tunnel); (2) Zero Trust → Access → Applications → self-hosted `notes-bypass`, exact hostname `notes.lohzi.com`, one policy **Bypass → Everyone** (the app's bearer token is the only auth layer; an OTP wall would break the PWA, API, WebSocket and Tauri clients). TLS: copy the wildcard Cloudflare Origin CA secret `glencourt-mc-tls` into `notes` as `notes-tls` (valid to 2041), zone SSL mode already Full (strict). Ingress annotations `proxy-read-timeout: "95"` / `proxy-send-timeout: "95"` stay under Cloudflare's 100 s edge timeout; the client pings every 30 s. Real client IPs are already restored cluster-wide (`CF-Connecting-IP`).
+**Cloudflare (mirrors glencourt-mc, per its handoff doc):** the zone has a proxied wildcard `*.lohzi.com` CNAME → Cloudflare Tunnel (other apps) **and** a wildcard Access app enforcing email OTP. For `notes.lohzi.com` both owner actions are **done** (verified 2026-12-20: `/healthz` and `/readyz` return 200): (1) DNS → exact proxied A record `notes` → `157.180.94.154` (an exact record overrides the wildcard tunnel); (2) Zero Trust → Access → Applications → self-hosted `notes-bypass`, exact hostname `notes.lohzi.com`, one policy **Bypass → Everyone** (the app's bearer token is the only auth layer; an OTP wall would break the PWA, API, WebSocket and Tauri clients). TLS: the wildcard Cloudflare Origin CA secret `glencourt-mc-tls` was copied into `notes` as `notes-tls` (SANs `*.lohzi.com`, `lohzi.com`, `glencourt-mc.lohzi.com`; valid to 2041), zone SSL mode Full (strict), no cert-manager. Ingress annotations `proxy-read-timeout: "95"` / `proxy-send-timeout: "95"` stay under Cloudflare's 100 s edge timeout; the client pings every 30 s. Real client IPs are restored cluster-wide (`CF-Connecting-IP`).
 
-**Deploy:** runbook `runbooks/deploy.md` — orchestrator runs `kubectl apply -k infra/k8s` (kubeconfig `~/.kube/config-hetzner-dev`), copies the TLS secret, seals and applies `notes-env`, seeds the vault, checks `/readyz` directly against the origin (`curl -k --resolve notes.lohzi.com:443:157.180.94.154`). The image import needs root on the node: `sudo -S` fed from stdin (never in argv/env/logs).
+**Deploy:** routine releases follow `runbooks/upgrade.md` — build both images, import them with the `sudo -S` stdin pattern above, bump both kustomize tags, `kubectl apply -k infra/k8s` (kubeconfig `~/.kube/config-hetzner-dev`), watch `rollout status`, verify `/healthz`, `/readyz` and the PWA. First-time setup (namespace, sealed `notes-env`, `notes-tls` copy, Cloudflare, seed) is in `runbooks/deploy.md`; `notes-env` and `notes-tls` are outside Kustomize so routine applies never reset them.
 
-**Backups (3-2-1):** nightly `restic` CronJob snapshots `vault/ db/ blobs/` → object storage **and** the home server over SSH (encrypted, deduplicated; retention 30 daily / 12 monthly); weekly PVC snapshot; nightly `git push` of the vault to a private repo (history browsing, not restore); monthly restore drill into a local container documented in `runbooks/restore.md`.
+**Backups:** the `backup` sidecar container in the `notes-server` pod runs `backup-loop.sh` at 03:00 `Asia/Kuala_Lumpur` and snapshots `/data/vault`, `/data/db`, `/data/blobs` with restic to Hetzner Object Storage `notes-lohzi` (hel1), encrypted/deduplicated, retention 30 daily / 12 monthly (the hcloud volume is single-mount, so a separate CronJob pod cannot read the PVC). `backup.sh` also supports a second restic repository on the home server over SFTP (`RESTIC_REPOSITORY_HOME`), a nightly `git push` of the vault (`GIT_REPO`, history browsing only) and a Healthchecks.io ping (`HEALTHCHECK_URL`), but **none of those optional keys is configured in the live Secret yet**. There is no weekly PVC snapshot. Manual run: `kubectl -n notes exec deploy/notes-server -c backup -- /usr/local/bin/backup.sh`; restore drill and disaster-recovery steps are in `runbooks/restore.md` (run monthly).
 
-**Security:** TLS only; no signup; one bearer token; ingress rate limiting; MIME + size validation for uploads; path rules from §6 enforced server-side; restic repos encrypted; secrets never in the repo; pino redacts `Authorization` and tokens.
+**Security:** TLS only; no signup; one bearer token; CORS allow-list for the Tauri webview origins; MIME + size (25 MB) validation for uploads; path rules from §6 enforced server-side; restic repos encrypted; secrets never in the repo; pino redacts `Authorization` and tokens. No ingress rate limiting is configured. `/updates/*` is intentionally public (manifest + signed installers only, no vault data).
 
 ## 11. Repository layout
 
 ```
 note-system/
 ├── apps/
-│   ├── web/                     # Vite + React client = PWA = Tauri frontend
-│   │   └── src-tauri/           # Tauri v2 shell (desktop + mobile targets)
+│   ├── web/                     # Vite + React client = PWA = Tauri frontend (Dexie store)
+│   │   └── src-tauri/           # Tauri v2 shell (desktop + Android; iOS gen awaits the MacBook)
 │   └── server/                  # Hono + ws sync server; serves apps/web/dist
 ├── packages/
 │   ├── protocol/                # zod schemas + TS types for REST/WS
 │   ├── sync-engine/             # pure TS: reconciliation, debounce, backoff, conflicts
 │   └── markdown/                # markdown-it pipeline (GFM, shiki, katex, mermaid)
 ├── infra/
-│   ├── k8s/                     # Kustomize base (namespace, deployment, pvc, ingress, cronjob)
-│   └── backups/                 # restic scripts + CronJob
-├── tools/notion-import/         # §9
+│   ├── k8s/                     # Kustomize base (namespace, deployment + backup sidecar, pvc, ingress, networkpolicy)
+│   └── backups/                 # restic scripts + backup-loop.sh (backup sidecar image)
+├── tools/notion-import/         # §9: `start` (convert) and `apply` (live property-line migration)
 ├── scripts/pnpm.sh              # pnpm with writable store dirs (sandbox/CI friendly)
-├── runbooks/                    # deploy, seed-vault, restore, rotate-token
+├── scripts/publish-updates.sh   # desktop update feed staging/push
+├── runbooks/                    # deploy, upgrade, seed-vault, restore, rotate-token, build, release
+├── docs/mobile-design-spec.md   # mobile design spec + verification log
+├── AGENTS.md                    # operating manual for AI agents
 ├── .gitignore                   # ignores .tmp/ (Notion export), secrets, build output
 ├── PLAN.md
 └── package.json · pnpm-workspace.yaml · tsconfig.base.json
@@ -270,32 +284,33 @@ note-system/
 
 ## 12. Preflight (user-run, outside my sandbox)
 
-My sandbox cannot write `~/.cargo` or run `apt`. These are one-time commands for your terminal; nothing in Phases 0–2 needs them, Phases 3–4 do:
+Status 2026-12-20: **done on the build machine** for Rust, native libs, Android init and DNS/TLS; `kubectl` access is available (`~/.kube/config-hetzner-dev`); only native iOS waits on the MacBook. Kept for reference when bringing up a new machine.
 
 ```bash
-# 1. Rust toolchain (Tauri's build backend)
+# 1. ✅ Rust toolchain (Tauri's build backend)
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
 
-# 2. pnpm on your PATH (Tauri's beforeDevCommand/beforeBuildCommand call `pnpm dev` / `pnpm build`)
+# 2. ✅ pnpm on your PATH (Tauri's beforeDevCommand/beforeBuildCommand call `pnpm dev` / `pnpm build`)
 npm install -g pnpm@11.28.5
 
-# 3. Tauri native dependencies on Ubuntu 24.04 (webkit2gtk-4.1 runtime is installed; the -dev headers are not)
+# 3. ✅ Tauri native dependencies on Ubuntu 24.04 (plus libdbus-1-dev for the keyring backend)
 sudo apt install -y build-essential libssl-dev libwebkit2gtk-4.1-dev libgtk-3-dev \
-  libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev
+  libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev libdbus-1-dev
 
-# 4. Android Rust targets (NDK 28.2.13676358 and JAVA_HOME via sdkman are already in place)
+# 4. ✅ Android Rust targets (NDK 28.2.13676358 and JAVA_HOME via sdkman are already in place)
 rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
 
-# 5. Generate the mobile projects (Linux can do Android; iOS needs the MacBook)
+# 5. ✅ Generate the Android project (Linux can do Android; iOS init still needs the MacBook)
 cd apps/web && ANDROID_HOME=$HOME/Android/Sdk NDK_HOME=$HOME/Android/Sdk/ndk/28.2.13676358 pnpm tauri android init
 
-# 6. DNS: notes.lohzi.com → Hetzner ingress IP; confirm an IngressClass and cert-manager ClusterIssuer exist
-kubectl get ingressclass && kubectl get clusterissuer
+# 6. ✅ DNS/TLS: proxied A record notes → 157.180.94.154, Access Bypass app, notes-tls copied
+#    from glencourt-mc-tls (Cloudflare Origin CA; no cert-manager is used)
+kubectl get ingressclass
 
-# 7. Optional: make the Hetzner kubeconfig available to me so I can deploy instead of you
+# 7. ✅ Hetzner kubeconfig available at ~/.kube/config-hetzner-dev for the deploy runbooks
 ```
 
-MacBook (Intel): Xcode from the App Store; `xcode-select --install`; `rustup` as above (macOS targets are default). iOS simulator works on Intel; device installs need the 7-day free provisioning noted in D7.
+MacBook (Intel) — **pending**: Xcode from the App Store; `xcode-select --install`; `rustup` as above (macOS targets are default). iOS simulator works on Intel; device installs need the 7-day free provisioning noted in D7, and `pnpm --filter @notes/web tauri ios init` has not been run yet (the PWA remains the default iPhone path).
 
 ## 13. Execution model (how the build is orchestrated)
 
@@ -303,39 +318,52 @@ I am the orchestrator; implementation is delegated to subagents with this fixed 
 
 - **Preset** `sera` · **Provider** `deepseek-official` · **Model** `deepseek-flash` · **Reasoning effort** `max`
 - **1–3 subagents per phase**, run in parallel only when their **file-ownership allowlists are disjoint**; dependencies between them are explicit in the brief (e.g. "the scaffold already provides X").
-- Every brief is self-contained: goal, relevant plan sections, files owned, conventions, forbidden actions (never touch `.tmp/` except the importer; never commit; never install global tools), verification commands with expected output, and a report format (changed files · verification output · deviations · open questions).
-- **Gates are mine:** after each phase I review `git diff`, run the exit criteria myself (`scripts/pnpm.sh install/lint/typecheck/test/build`, Docker integration tests, Playwright), and either accept or send a fix-forward message to the same subagent. A phase is "done" only when its exit criteria pass on my run, not the subagent's claim.
-- Environment facts baked into every brief: pnpm via `scripts/pnpm.sh`; `npm_config_cache=/tmp/npm-cache`; Docker available; **no Rust/WebKitGTK-dev/kubeconfig**; Node 24.
+- Every brief is self-contained: goal, relevant plan sections, files owned, conventions, forbidden actions (never read `.env`/`.tmp/`; never commit; never install global tools; never run builds/deploys unless asked), verification commands with expected output, and a report format (changed files · verification output · deviations · open questions).
+- **Ownership and concurrency actually used:** each agent edits only its allowlisted files/dirs; only one agent touches `pnpm-lock.yaml` at a time (dependency changes are serialized); `prettier --write` runs only on owned paths (never a repo-wide rewrite from a subagent); shared/adjacent files are coordinated through the orchestrator; long Rust/Tauri/Gradle builds run as background jobs, not `&` in one-shot shells.
+- **Gates are mine:** after each phase I review `git diff`, run the exit criteria myself (`./scripts/pnpm.sh check`, Docker integration tests, Playwright), and either accept or send a fix-forward message to the same subagent. A phase is "done" only when its exit criteria pass on my run, not the subagent's claim.
+- **Emulator/production safety rule:** a device, emulator or browser pointed at `https://notes.lohzi.com` is read-only for testing — navigate, open, search and screenshot only. Never create, edit, rename, upload or delete notes there, not even "test" notes; two such notes were left as tombstones in production (`Notes/JAV.md`, `Untitled.md`) on 2026-12-20. All mutation tests run against a local seeded server (`/tmp/notes-smoke`) or Playwright's own temp data dir; when testing the Android app, use a local `NOTES_URL`/server for anything that writes.
+- Environment facts baked into every brief: pnpm via `./scripts/pnpm.sh`; Node 24; Docker available; Rust/Tauri env (`PATH=~/.cargo/bin`, `CARGO_HOME=/tmp/notes-cargo`, `CARGO_TARGET_DIR=/tmp/notes-target`, `XDG_CACHE_HOME=/tmp/notes-cache`); Android env (`ANDROID_HOME`, `NDK_HOME=…/ndk/28.2.13676358`, `JAVA_HOME=~/.sdkman/candidates/java/17.0.19-tem`, `GRADLE_OPTS=-Xmx2g`); kubeconfig at `~/.kube/config-hetzner-dev`; no CI — local `check` is the gate.
 
 ## 14. Roadmap
 
-Estimates assume focused evenings/weekends. MVP = Phases 0–2.
+| Phase | Status | Outcome |
+|---|---|---|
+| **0 — Scaffold & spikes** | ✅ Done | pnpm workspace, editor/preview, Tauri shell for 5 targets, Android project; check green |
+| **1 — Server, import, infra** | ✅ Done | Hono + ws sync server, 153/153 importer with 82 assets, Kustomize + restic; deployed v0.1.0 |
+| **2 — Web client MVP** | ✅ Done | CRUD/trash/move, CM6 + preview, Dexie store, PWA, offline/reconnect, conflict copies, e2e |
+| **3 — Desktop shells** | ✅ Done | Linux/Windows/macOS build docs, OS keychain token, `~/Notes` mirror, tray + auto-updater; 0.2.2 on the feed |
+| **4 — Mobile shells** | ✅ Done (Android; iOS open) | Android debug APK, mobile redesign (List ↔ Editor, 44 px targets, IME/theme), sync-on-resume; iOS stays PWA by default |
+| **5 — History, links, polish** | ✅ Done | History/diff/restore, `[[wiki links]]` + backlinks, export vault, dark mode, importer property cleanup; v0.3.5 deployed |
+| **6 — Later / optional** | Open | Optional follow-ups below |
 
-| Phase | Subagents (file ownership) | Scope | Exit criteria (run by orchestrator) |
-|---|---|---|---|
-| **0 — Scaffold & spikes** ✅ | **A0** scaffold → **A1** editor (`apps/web/src/{editor,preview}`, `packages/markdown`) ∥ **A2** Tauri shell (`apps/web/src-tauri`) | Monorepo with lint/typecheck/test green. A1: CM6 editor component + split preview with GFM/code/math/Mermaid. A2: Tauri v2 configured for all 5 targets, `pnpm tauri info` captured; native run deferred to preflight | `install`, `lint`, `typecheck`, `test`, `build` pass from a clean clone; visual check of the editor in a browser |
-| **1 — Server, import, infra** (4–6 d) | **B1** protocol + server + tests (`packages/protocol`, `apps/server`) ∥ **B2** importer (`tools/notion-import`) ∥ **B3** Dockerfile + k8s + restic + runbooks (`infra/*`, `runbooks/*`) | Bootstrap REST, WS auth/put/ack/conflict/change, assets, SQLite index + blobs, atomic writes, tombstones, `rebuild-index`, static serving. Importer per §9. Single image; manifests | Vitest integration: two WS clients, `put` → `change` < 1 s; pod kill → reconnect + replay; conflict copy created; idempotent re-put same rev; **import report 153/153, 89/89 image refs resolve**; image builds and passes `/readyz` in Docker; `kubectl kustomize infra/k8s` renders |
-| **2 — Web client MVP** (1.5–2 wk) | **C1** app shell + stores + sync wiring (`apps/web/src/{app,notes,sync,settings,state}`, `packages/sync-engine`) ∥ **C2** editor integration + attachments (`apps/web/src/{editor,preview,attachments}`, `packages/markdown`) → **C3** Playwright e2e (`apps/web/e2e`) | Folder tree, note list, CRUD/move/trash, CM6 + split preview, autosave + debounce, Dexie store, offline banner, reconnect, conflict banner, MiniSearch, settings (URL + token), PWA | Two-context e2e: edit → visible ≤ 3 s; offline edit → reconnect → synced; concurrent edit → conflict copy; randomized 200-iteration engine test: no lost writes; Lighthouse installable |
-| **3 — Desktop shells** (1 wk, needs §12) | **D1** (`apps/web/src-tauri`, desktop CI) | Linux/Windows/macOS builds; SQLite store; keychain token; one-way folder mirror (`~/Notes`); auto-update; tray | CI produces `.deb`/AppImage + Windows/macOS installers; mirror reflects server within seconds; upgrade from previous release works |
-| **4 — Mobile shells** (1 wk, needs §12; iOS needs Mac) | **E1** (`apps/web/src/{mobile,attachments}`, android/ios gen) | Tauri Android/iOS; SQLite + secure storage; camera/gallery uploads; sync on foreground; responsive layout | APK on a real device: offline phone edit → desktop shows it ≤ 3 s after reconnect; iOS simulator build on the MacBook |
-| **5 — History, links, polish** (1 wk) | **F1** history + wiki-links (`apps/web/src/{history,links}`, `apps/server`) → **F2** polish (themes, shortcuts, export zip) | Revision viewer + diff + restore; `[[wiki links]]` + backlinks; **dark mode** (System/Light/Dark: app chrome, CodeMirror theme, shiki `github-dark`, Mermaid dark; requested by owner, deferred 2026-12-19); importer cleanup of custom Notion property lines → frontmatter; keyboard shortcuts; export-vault-as-zip | Restore a revision end-to-end; links resolve both ways; export re-imports cleanly |
-| **6 — Later / optional** | — | Home-server warm standby + failover runbook; E2EE at rest (age/libsodium); Syncthing as an extra backup channel; tags UI; multi-user/sharing | — |
+**Optional follow-ups (not required for v1):**
 
-**Totals:** MVP ≈ 3–4 weeks part-time; all native platforms ≈ 7–9 weeks part-time.
+- Native iOS build on the MacBook (`tauri ios init`, 7-day free provisioning; the PWA remains the default iPhone path).
+- Second restic copy to the home server (`RESTIC_REPOSITORY_HOME`/SFTP is supported by `backup.sh`; not configured in `notes-env` today).
+- Release-signed Android APK (only the 0.2.2 debug APK has been built; keystore steps in `runbooks/build.md`).
+- `[[Note#heading]]` links (current resolution handles paths, titles and basenames; headings/anchors are not parsed).
+- History dialog refresh after a restore ack (reopen the dialog to see the new revision).
+- Empty-trash UI (Trash can restore; `notes-server purge` is manual and unscheduled; blobs are not GC'd).
+- Disk-hygiene tips for build caches (Rust target, Gradle, Android SDK/NDK, `/tmp` scratch dirs; see `AGENTS.md`).
+- Optional backup extras: nightly git snapshot (`GIT_REPO`) and Healthchecks.io ping (`HEALTHCHECK_URL`); no ingress rate limiting yet.
+
+**Totals:** MVP ≈ 3–4 weeks part-time; all native platforms ≈ 7–9 weeks part-time. Phases 0–5 shipped on 2026-12-19/20; only the optional items above remain.
 
 ## 15. Risks
 
 | Risk | Impact | Mitigation |
 |---|---|---|
-| You become the SRE (backups, TLS, upgrades, disk full) | Outage or silent data loss | Single small service; dead-man's ping; restic with retention; **monthly restore drill**; PVC alert at 70 % |
-| Tauri mobile is less mature than desktop | Phase 4 slips | Phase 0 spike; PWA is an accepted floor; Flutter plan B leaves server/engine untouched |
-| Linux WebKitGTK quirks | Desktop UX | Verify in spike after preflight; Tauri 3's CEF runtime is a future option; Windows/macOS unaffected |
+| You become the SRE (backups, TLS, upgrades, disk full) | Outage or silent data loss | Single small service; restic with retention; **monthly restore drill**; watch PVC/disk usage (no alert configured yet; Healthchecks ping is optional and unset) |
+| Tauri mobile is less mature than desktop | Android/iOS build or plugin breakage on upgrades | Pinned Tauri/CLI versions; PWA is the accepted floor; Flutter plan B leaves server/engine untouched |
+| Linux WebKitGTK quirks | Desktop UX | Verified on the target machine; Tauri 3's CEF runtime is a future option; Windows/macOS unaffected |
+| Disk usage of build caches (Rust `target/`, Gradle, Android SDK/NDK, Docker images, `/tmp` dirs) | Disk full slows or breaks builds; pressure on the node/host | Use `CARGO_TARGET_DIR=/tmp/notes-target`, `XDG_CACHE_HOME=/tmp/notes-cache`, `GRADLE_OPTS=-Xmx2g`; build phone APKs with `--target aarch64`; prune scratch caches and old images when needed |
+| Agents or tests on the production-connected emulator mutate the live vault | Stray test notes/tombstones in production | Production-connected devices/browsers are read-only for tests; mutations only against local seeded servers or Playwright's temp data dir (§13); check git/notes before reporting |
 | Intel MacBook ages out (macOS Tahoe is the last Intel release; future Xcode may require Apple Silicon) | No native iOS builds | iOS defaults to the PWA (D7); native iOS is a bonus, not a dependency |
 | Free iOS provisioning expires every 7 days | Annoyance | PWA on iOS; or the $99/yr programme only if native iOS proves worth it |
 | Scope creep (tags, databases, sharing) | Never ship | Non-goals are binding for v1; frontmatter keeps the door open |
 | Sync edge cases lose an edit | Trust gone | Never delete on conflict; tombstones; property-based engine tests; revision blobs make every accepted write recoverable |
 | Hub unreachable | No cross-device sync | Clients remain fully offline-functional; home-server standby in Phase 6 |
-| No kubeconfig in the build sandbox | Deploy needs a manual step | Runbook-driven `kubectl apply`; or grant a context later |
+| Only one backup target is configured (object storage) | Loss of that bucket/account loses both copies | Enable the supported home-server restic copy; keep the monthly restore drill and retention checks |
 
 ## 16. References
 

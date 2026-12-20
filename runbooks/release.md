@@ -13,8 +13,9 @@ Desktop apps update themselves from a small static feed hosted by the notes serv
 Prerequisites:
 
 - The cluster runs a server image that includes the `/updates/*` route (the same release that
-  adds `runbooks/release.md`). Deploy the server first - see `runbooks/deploy.md` and
-  `runbooks/upgrade.md`; an older server answers `/updates/...` with the PWA fallback or 404.
+  adds `runbooks/release.md`; the live cluster runs v0.3.5). Deploy the server first - see
+  `runbooks/deploy.md` and `runbooks/upgrade.md`; an older server answers `/updates/...` with
+  the PWA fallback or 404.
 - `kubectl` with `~/.kube/config-hetzner-dev` (or `KUBECONFIG`) for `--push`; the server
   container includes `tar` (Debian runtime image).
 - Node 24 on the release machine (the publish script uses it to write `latest.json`).
@@ -51,9 +52,9 @@ export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""                                # em
 Keep these three in step; the updater compares the app version from `tauri.conf.json` with
 `latest.json`'s `version` (semver, no leading `v` needed):
 
-- `apps/web/src-tauri/tauri.conf.json` -> `"version": "0.2.0"`
-- `apps/web/package.json` -> `"version": "0.2.0"`
-- `apps/web/src-tauri/Cargo.toml` -> `version = "0.2.0"`
+- `apps/web/src-tauri/tauri.conf.json` -> `"version": "0.2.2"`
+- `apps/web/package.json` -> `"version": "0.2.2"`
+- `apps/web/src-tauri/Cargo.toml` -> `version = "0.2.2"`
 
 Run `pnpm check` (see `runbooks/build.md` release checklist), commit, tag and push. Build every
 platform from the same commit and the same version.
@@ -77,21 +78,25 @@ Artifacts land in `apps/web/src-tauri/target/release/bundle/` (or
 
 | File | Purpose |
 |---|---|
-| `appimage/Notes_0.2.0_amd64.AppImage` | **updater bundle** for `linux-x86_64` (also the normal AppImage) |
-| `appimage/Notes_0.2.0_amd64.AppImage.sig` | signature for the AppImage updater artifact |
-| `deb/Notes_0.2.0_amd64.deb` | updater artifact for `linux-x86_64-deb` and manual install package |
-| `deb/Notes_0.2.0_amd64.deb.sig` | signature for the `.deb` |
+| `appimage/Notes_0.2.2_amd64.AppImage` | **updater bundle** for `linux-x86_64` (also the normal AppImage) |
+| `appimage/Notes_0.2.2_amd64.AppImage.sig` | signature for the AppImage updater artifact |
+| `deb/Notes_0.2.2_amd64.deb` | updater artifact for `linux-x86_64-deb` and manual install package |
+| `deb/Notes_0.2.2_amd64.deb.sig` | signature for the `.deb` |
 
 Tauri CLI 2.13 signs the raw AppImage and `.deb` directly (it prints
 `Finished 2 updater signatures at: ...deb.sig ...AppImage.sig`). The updater plugin verifies the
 signature and installs a raw AppImage in place (older Tauri CLIs emitted a
-`Notes_0.2.0_amd64.AppImage.tar.gz` + `.sig` archive instead; `publish-updates.sh` accepts both
+`Notes_0.2.2_amd64.AppImage.tar.gz` + `.sig` archive instead; `publish-updates.sh` accepts both
 and prefers the `.tar.gz` when both exist). The manifest carries `linux-x86_64` (AppImage) and,
 when the signed `.deb` is staged, `linux-x86_64-deb`; the updater plugin 2.14 looks up
 `<os>-<arch>-<bundle_type>` first and falls back to `<os>-<arch>`, so AppImage and `.deb`
 installs each get the right artifact. A `.deb` update runs `dpkg` and may prompt for admin
 credentials. Always publish the `.deb` next to the AppImage: without `linux-x86_64-deb` a `.deb`
 install falls back to the AppImage artifact, which `dpkg` rejects.
+
+The live `0.2.2` feed currently lists only `linux-x86_64` and `linux-x86_64-deb`; Windows and
+macOS entries appear once those platforms are built from the same release and their artifacts
+are passed to `publish-updates.sh`.
 
 ### Windows
 
@@ -101,9 +106,9 @@ On a Windows machine with the C++ build tools and the same environment variables
 pnpm --filter @notes/web tauri build --bundles nsis
 ```
 
-- `target\release\bundle\nsis\Notes_0.2.0_x64-setup.exe` (the updater installer)
-- `target\release\bundle\nsis\Notes_0.2.0_x64-setup.exe.sig`
-- `target\release\bundle\msi\Notes_0.2.0_x64_en-US.msi` + `.msi.sig` (optional; published as
+- `target\release\bundle\nsis\Notes_0.2.2_x64-setup.exe` (the updater installer)
+- `target\release\bundle\nsis\Notes_0.2.2_x64-setup.exe.sig`
+- `target\release\bundle\msi\Notes_0.2.2_x64_en-US.msi` + `.msi.sig` (optional; published as
   `windows-x86_64-msi`)
 - Publish the NSIS `.exe` as the generic `windows-x86_64` entry; NSIS installs fall back to it.
 
@@ -140,19 +145,19 @@ versions, `--from` picks the artifacts whose filename contains `--version`.
 ```bash
 # Single host (Linux) auto-detect:
 scripts/publish-updates.sh \
-  --version 0.2.0 \
-  --notes "Desktop auto-update, tray icon, close-to-tray, launch at login" \
+  --version 0.2.2 \
+  --notes "Version history with diff and restore, wiki links with [[ autocomplete and backlinks, export vault as zip, dark-mode and touch polish" \
   --from apps/web/src-tauri/target/release/bundle \
   --out /tmp/notes-updates \
   --dry-run
 
 # All platforms explicitly (repeat --artifact for each platform):
 scripts/publish-updates.sh \
-  --version 0.2.0 \
-  --notes "Desktop auto-update, tray icon, close-to-tray, launch at login" \
-  --artifact linux-x86_64=/path/Notes_0.2.0_amd64.AppImage \
-  --artifact linux-x86_64-deb=/path/Notes_0.2.0_amd64.deb \
-  --artifact windows-x86_64=/path/Notes_0.2.0_x64-setup.exe \
+  --version 0.2.2 \
+  --notes "Version history with diff and restore, wiki links with [[ autocomplete and backlinks, export vault as zip, dark-mode and touch polish" \
+  --artifact linux-x86_64=/path/Notes_0.2.2_amd64.AppImage \
+  --artifact linux-x86_64-deb=/path/Notes_0.2.2_amd64.deb \
+  --artifact windows-x86_64=/path/Notes_0.2.2_x64-setup.exe \
   --artifact darwin-x86_64=/path/Notes.app.tar.gz \
   --out /tmp/notes-updates \
   --dry-run
@@ -173,8 +178,8 @@ Before replacing an existing feed, keep a copy of the previous staging tree (and
 
 ```bash
 scripts/publish-updates.sh \
-  --version 0.2.0 \
-  --notes "Desktop auto-update, tray icon, close-to-tray, launch at login" \
+  --version 0.2.2 \
+  --notes "Version history with diff and restore, wiki links with [[ autocomplete and backlinks, export vault as zip, dark-mode and touch polish" \
   --from apps/web/src-tauri/target/release/bundle \
   --out /tmp/notes-updates \
   --push
@@ -201,11 +206,11 @@ curl -sS https://notes.lohzi.com/updates/latest.json | head -40
 curl -sSI https://notes.lohzi.com/updates/latest.json | grep -iE 'HTTP/|content-type|cache-control'
 # expect 200, application/json; charset=utf-8, no-cache
 
-curl -sSI https://notes.lohzi.com/updates/0.2.0/Notes_0.2.0_amd64.AppImage |
+curl -sSI https://notes.lohzi.com/updates/0.2.2/Notes_0.2.2_amd64.AppImage |
   grep -iE 'HTTP/|content-type|cache-control|content-length'
 # expect 200, application/vnd.appimage, public, max-age=3600
 
-curl -sSI https://notes.lohzi.com/updates/0.2.0/Notes_0.2.0_amd64.deb |
+curl -sSI https://notes.lohzi.com/updates/0.2.2/Notes_0.2.2_amd64.deb |
   grep -iE 'HTTP/|content-type|cache-control|content-length'
 # expect 200, application/vnd.debian.binary-package, public, max-age=3600
 ```
@@ -236,9 +241,10 @@ kill %1
 4. Installing a second time without the update is a no-op: Tauri only updates when the feed
    version is greater than the installed version.
 
-Because the updater only exists in builds that include this release, a binary from **before**
-this feature (the original 0.1.0 build) cannot detect or apply 0.2.0. Those installs need one
-manual replacement (install the 0.2.0 AppImage/installer) and from then on update automatically.
+Because the updater only exists in builds that include this feature, a binary from **before**
+it (the original 0.1.0 build) cannot detect or apply the feed. Those installs need one manual
+replacement (install the 0.2.1 or newer AppImage/installer; the current feed is 0.2.2) and from
+then on update automatically.
 
 ## 8. Rollback
 
@@ -247,11 +253,11 @@ The feed is just files on the PVC, so a rollback is republishing an older `lates
 ```bash
 # Recommended: keep the previous staging tree and push it again.
 cp -a /tmp/notes-updates /tmp/notes-updates-broken
-cp -a /tmp/notes-updates-0.1.0 /tmp/notes-updates
+cp -a /tmp/notes-updates-0.2.1 /tmp/notes-updates
 tar -C /tmp/notes-updates -cf - . |
   kubectl --kubeconfig ~/.kube/config-hetzner-dev exec -i -n notes deploy/notes-server -c server -- \
     tar -xf - -C /data/updates
-# or re-stage from older artifacts: scripts/publish-updates.sh --version 0.1.0 ... --push
+# or re-stage from older artifacts: scripts/publish-updates.sh --version 0.2.1 ... --push
 curl -sS https://notes.lohzi.com/updates/latest.json | head -5   # version must be the older one
 ```
 

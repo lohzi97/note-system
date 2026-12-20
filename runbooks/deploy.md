@@ -24,22 +24,41 @@ Cluster facts this runbook relies on:
   `/usr/local/bin/kubeseal`.
 - The notes-env Secret is **not** part of `kubectl apply -k` (see
   `infra/k8s/kustomization.yaml`), so routine applies never reset the token.
+- `notes-env` is owned by the `SealedSecret` controller from
+  `infra/k8s/21-sealed-secret-env.yaml` (see step 3).
 
 ## 1. Build and import the images
 
+Build both images from the repository root at a fresh tag. The currently
+deployed tag is in `infra/k8s/kustomization.yaml` (`v0.3.5` at the time of
+writing); bump it for every release rather than reusing a cached tag.
+
 ```bash
-TAG=v0.2.0
+TAG=v0.3.5
 
 docker build -f apps/server/Dockerfile -t "notes-server:${TAG}" .
-docker save "notes-server:${TAG}" | ssh devhetzner "sudo k3s ctr images import -"
-
 docker build -t "notes-backup:${TAG}" infra/backups
-docker save "notes-backup:${TAG}" | ssh devhetzner "sudo k3s ctr images import -"
+```
+
+Import both images into the k3s node's containerd. `sudo` on `devhetzner` reads
+its password with `-S` from the first line of stdin, so feed it from a secret
+variable (a password manager or the owner's local `.env`), never from argv, an
+environment passed over SSH, or logs; unset it afterwards:
+
+```bash
+read -rs SUDO_PASS   # or load it privately; never echo it
+( printf '%s\n' "$SUDO_PASS"; docker save "notes-server:${TAG}" ) |
+  ssh devhetzner "sudo -S -p '' k3s ctr images import -"
+( printf '%s\n' "$SUDO_PASS"; docker save "notes-backup:${TAG}" ) |
+  ssh devhetzner "sudo -S -p '' k3s ctr images import -"
+unset SUDO_PASS
 ```
 
 Point the kustomize `images:` transformer at those tags in
-`infra/k8s/kustomization.yaml` (`newTag: v0.2.0` for both `notes-server` and
-`notes-backup`), then check the render:
+`infra/k8s/kustomization.yaml` (`newTag` for both `notes-server` and
+`notes-backup`), then check the render. The Deployment sets
+`imagePullPolicy: IfNotPresent` so the node's imported image is used; a new pod
+created from the bumped tag resolves it locally.
 
 ```bash
 kubectl kustomize infra/k8s | grep 'image:'
@@ -53,31 +72,34 @@ kubectl apply -f infra/k8s/namespace.yaml
 
 ## 3. Secret `notes-env` (sealed with kubeseal)
 
-The committed `infra/k8s/21-sealed-secret-env.yaml` is sealed from **placeholder
-values** and is only a template - regenerate it with real values before applying
-it, otherwise the token literally becomes `REPLACE_ME_...`.
+The live `notes-env` Secret is owned by the sealed-secrets controller from
+`infra/k8s/21-sealed-secret-env.yaml` (applied once with
+`kubectl apply -f infra/k8s/21-sealed-secret-env.yaml`). The committed file is
+sealed with the cluster's controller key and currently carries the live key
+set: `NOTES_TOKEN`, `RESTIC_REPOSITORY`, `RESTIC_PASSWORD`,
+`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`. The Secret is intentionally not
+in `infra/k8s/kustomization.yaml`, so `kubectl apply -k` never resets it.
 
-Fill in the backup values from `infra/k8s/secret.example.yaml`; keys you do not
-have yet can be omitted (the server only needs `NOTES_TOKEN`; the backup
-sidecar fails until its keys are present). Use `--from-file` for multiline
-values (SSH keys, known_hosts) and `--from-literal` for single-line ones:
+`infra/k8s/secret.example.yaml` documents the optional backup keys
+(`RESTIC_REPOSITORY_HOME`, `HOME_SSH_KEY`, `SSH_KNOWN_HOSTS`,
+`HEALTHCHECK_URL`, `GIT_REPO`, `GIT_DEPLOY_KEY`, `AWS_DEFAULT_REGION`); none is
+set in the live Secret today. The server only needs `NOTES_TOKEN`; the backup
+sidecar needs `RESTIC_REPOSITORY` and `RESTIC_PASSWORD` and skips the steps or
+modes whose optional keys are unset.
+
+To create the Secret on a new cluster, or to change its values (see
+`runbooks/rotate-token.md`), regenerate the sealed file with **every key that
+should remain**: the SealedSecret replaces the Secret, so omitting a key drops
+it. Use `--from-file` for multiline values (SSH keys, known_hosts) and
+`--from-literal` for single-line ones; never commit the plaintext:
 
 ```bash
-# known_hosts for the home server (add github.com if GIT_REPO is used)
-ssh-keyscan -t ed25519 <home-host> github.com > /tmp/known_hosts
-
 kubectl create secret generic notes-env -n notes \
   --from-literal=NOTES_TOKEN="$(openssl rand -base64 48)" \
-  --from-literal=RESTIC_REPOSITORY='s3:https://<account-id>.r2.cloudflarestorage.com/notes-restic' \
+  --from-literal=RESTIC_REPOSITORY='s3:https://hel1.your-objectstorage.com/notes-lohzi' \
   --from-literal=RESTIC_PASSWORD='<restic passphrase>' \
   --from-literal=AWS_ACCESS_KEY_ID='<key>' \
   --from-literal=AWS_SECRET_ACCESS_KEY='<secret>' \
-  --from-literal=RESTIC_REPOSITORY_HOME='sftp:notesbackup@<home-host>:/srv/restic/notes' \
-  --from-file=HOME_SSH_KEY=/path/to/home_ssh_key \
-  --from-file=SSH_KNOWN_HOSTS=/tmp/known_hosts \
-  --from-literal=HEALTHCHECK_URL='https://hc-ping.com/<uuid>' \
-  --from-literal=GIT_REPO='git@github.com:lohzi97/notes-vault.git' \
-  --from-file=GIT_DEPLOY_KEY=/path/to/github_deploy_key \
   --dry-run=client -o json \
   | kubeseal --controller-namespace sealed-secrets --controller-name sealed-secrets -o yaml \
   > infra/k8s/21-sealed-secret-env.yaml
@@ -85,15 +107,18 @@ kubectl create secret generic notes-env -n notes \
 kubectl apply -f infra/k8s/21-sealed-secret-env.yaml
 ```
 
-Never commit the plaintext values; the sealed file is safe to commit
-afterwards (or revert it to the placeholder version in git - do **not**
-re-apply that one).
+Never commit the plaintext values; the sealed file is safe to commit because it
+is encrypted with the cluster's controller key. Never apply a file sealed from
+placeholder values.
 
-Plain alternative without sealed-secrets: run the same
-`kubectl create secret generic notes-env -n notes ...` command **without**
-`--dry-run=client -o json | kubeseal ...` so the Secret is created directly.
-In that case do not apply `21-sealed-secret-env.yaml` later (it would overwrite
-the direct Secret with placeholders).
+The example above seals the five live keys and leaves the optional ones out.
+Add optional keys with `--from-literal` / `--from-file` only if they are
+configured; for the home-server SSH keys build `SSH_KNOWN_HOSTS` with
+`ssh-keyscan -t ed25519 <home-host> github.com > /tmp/known_hosts` and pass it
+with `--from-file=SSH_KNOWN_HOSTS=/tmp/known_hosts` (never commit that file).
+A direct `kubectl create secret generic` without `kubeseal` is only
+safe when the SealedSecret is not used; because the controller owns the live
+`notes-env`, a later SealedSecret sync can overwrite a directly patched Secret.
 
 Retrieve the token for clients:
 
@@ -104,7 +129,9 @@ kubectl -n notes get secret notes-env -o jsonpath='{.data.NOTES_TOKEN}' | base64
 ## 4. TLS secret `notes-tls` (copy the wildcard Origin CA certificate)
 
 The notes Ingress references `notes-tls`. Copy the existing wildcard cert from
-`glencourt-mc-tls` (no `jq` needed):
+`glencourt-mc-tls` (no `jq` needed). This is already in place on the live
+cluster; repeat it only if the wildcard certificate is rotated or the namespace
+is rebuilt:
 
 ```bash
 kubectl -n glencourt-mc get secret glencourt-mc-tls -o jsonpath='{.data.tls\.crt}' | base64 -d > /tmp/notes-origin.crt
@@ -125,7 +152,8 @@ kubectl -n notes get secret notes-tls -o jsonpath='{.data.tls\.crt}' | base64 -d
   | openssl x509 -noout -subject -dates -ext subjectAltName
 ```
 
-Expect `CN = CloudFlare Origin Certificate`, `DNS:*.lohzi.com`, expiry 2041. If
+Expect `CN = CloudFlare Origin Certificate`, `DNS:*.lohzi.com`, expiry 2041
+(verified 2026-12-20). If
 the wildcard cert is ever rotated in `glencourt-mc`, repeat this step. (To use a
 fresh per-host certificate instead, create it in Cloudflare: SSL/TLS → Origin
 Server → Create Certificate for `notes.lohzi.com`; the secret must then be named
@@ -133,23 +161,28 @@ Server → Create Certificate for `notes.lohzi.com`; the secret must then be nam
 
 ## 5. Cloudflare (zone owner checks)
 
+The two owner actions below are **done** and verified 2026-12-20 (`/healthz` and
+`/readyz` return 200 directly, with no Access redirect). This section is the
+setup checklist if the zone/hostname is ever rebuilt and the troubleshooting
+reference for 302/521 responses. Routine deploys need no Cloudflare changes.
+
 - **SSL/TLS mode** must stay **Full (strict)** - the Origin CA cert is only
   trusted by Cloudflare's edge.
 - **DNS**: the zone's `*.lohzi.com` wildcard is a proxied CNAME to the
   Cloudflare Tunnel on the Mint VM; an exact record overrides it. Verify in
   Cloudflare DNS that an exact **proxied A** record `notes` → `157.180.94.154`
-  exists; if it does not, add it (the same pattern as `glencourt-mc`). Without
-  the exact record `notes.lohzi.com` still resolves to Cloudflare edge IPs via
-  the wildcard but routes to the tunnel, not to this cluster.
+  exists (the same pattern as `glencourt-mc`). Without the exact record
+  `notes.lohzi.com` still resolves to Cloudflare edge IPs via the wildcard but
+  routes to the tunnel, not to this cluster.
 - **Access**: the zone has a wildcard self-hosted Access app with email OTP,
-  which currently answers `https://notes.lohzi.com/` with a 302 to
+  which without an exception would answer with a 302 to
   `lohzi.cloudflareaccess.com`. The notes app has its own bearer-token auth and
   its API/WebSocket clients (PWA requests, Tauri apps) cannot pass an Access
-  login, so add a **Bypass** application for the exact hostname
-  `notes.lohzi.com` (Zero Trust → Access → Applications → Add a self-hosted
+  login, so the **Bypass** application for the exact hostname
+  `notes.lohzi.com` exists (Zero Trust → Access → Applications → self-hosted
   application, policy action Bypass, include Everyone) - mirroring
-  `glencourt-mc-bypass`. Otherwise `/readyz` and API calls below redirect to
-  Access instead of reaching the app.
+  `glencourt-mc-bypass`. If `/readyz` or API calls redirect to Access, add or
+  repair it.
 - No Cloudflare Tunnel is needed for notes. Cloudflare proxies WebSockets
   natively; the client pings every 30 s (the ingress timeout is 95 s, just
   under Cloudflare's 100 s HTTP edge timeout).
@@ -198,7 +231,9 @@ Seed the vault and rebuild the index - see `runbooks/seed-vault.md`.
 
 The backup runs as the `backup` sidecar container of the `notes-server` pod
 (`backup-loop.sh` sleeps until the next 03:00 `Asia/Kuala_Lumpur` and then runs
-`backup.sh`). Run one backup right now without waiting:
+`backup.sh`). The live `notes-env` currently configures only the object-storage
+repository; the home-server SFTP copy and git snapshot are optional and unset.
+Run one backup right now without waiting:
 
 ```bash
 kubectl -n notes exec deploy/notes-server -c backup -- /usr/local/bin/backup.sh

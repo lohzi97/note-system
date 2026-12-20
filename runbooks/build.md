@@ -32,9 +32,12 @@ filter:
 pnpm --filter @notes/web tauri build [--bundles ...]
 ```
 
-Desktop artifacts land under `apps/web/src-tauri/target/release/bundle/` (or
-`target/debug/bundle/` with `--debug`). Android artifacts live in the Gradle output tree under
-`apps/web/src-tauri/gen/android/app/build/outputs/` — see the Android section.
+These runbooks assume `pnpm` is on `PATH` for the owner's normal builds; in the agent sandbox
+prefix pnpm commands with `./scripts/pnpm.sh` instead (see `AGENTS.md`). Desktop artifacts land
+under `apps/web/src-tauri/target/release/bundle/` (or `$CARGO_TARGET_DIR/release/bundle/` when
+`CARGO_TARGET_DIR` is set; `target/debug/bundle/` with `--debug`). Android artifacts live in the
+Gradle output tree under `apps/web/src-tauri/gen/android/app/build/outputs/` — see the Android
+section.
 
 ## Updater signing (desktop releases)
 
@@ -55,7 +58,9 @@ bundles: Linux `bundle/appimage/*.AppImage` + `.AppImage.sig` and `bundle/deb/*.
 the publish script also accepts), macOS `bundle/macos/*.app.tar.gz` + `.sig`, Windows
 `bundle/nsis/*.exe` + `.sig` (and `bundle/msi/*.msi` + `.sig`). Unsigned builds still compile
 and run; they just cannot be served through the updater. Publish with
-`scripts/publish-updates.sh` (`--dry-run` first, then `--push`).
+`scripts/publish-updates.sh` (`--dry-run` first, then `--push`). Builds before `0.2.1`
+(the original `0.1.0`) predate the updater and cannot auto-update; they need one manual install
+of `>= 0.2.1`. The current feed at `https://notes.lohzi.com/updates/latest.json` is `0.2.2`.
 
 ## Linux
 
@@ -191,7 +196,7 @@ export ANDROID_HOME="$HOME/Android/Sdk"
 export NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
 export JAVA_HOME="$HOME/.sdkman/candidates/java/17.0.19-tem"
 export PATH="$HOME/.cargo/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
-export GRADLE_OPTS="-Xmx2g"   # only if Gradle runs out of memory
+export GRADLE_OPTS="-Xmx2g"   # cap Gradle's JVM heap (recommended)
 ```
 
 ### Android project
@@ -215,11 +220,18 @@ Settings that matter:
   every build and are git-ignored.
 - `versionName`/`versionCode` come from the version in `tauri.conf.json` via the generated
   `tauri.properties`.
-- `MainActivity.kt` enables edge-to-edge drawing and pads the webview container by the system
-  bar and cutout insets on Chromium WebViews older than 140, which report
-  `env(safe-area-inset-*)` as 0; newer WebViews get the same insets through the CSS in
-  `apps/web/src/index.css` (`viewport-fit=cover`). If you regenerate `gen/android`, port this
-  inset handling back into `MainActivity.kt`.
+- `MainActivity.kt` enables edge-to-edge drawing and, on Chromium WebViews older than 140
+  (which report `env(safe-area-inset-*)` as 0), pads the content container by the system-bar,
+  display-cutout and IME insets. Newer WebViews get the same insets through the CSS in
+  `apps/web/src/index.css` (`viewport-fit=cover`) and `interactive-widget=resizes-content`;
+  the manifest's `windowSoftInputMode="adjustResize"` makes IME insets dispatch on older
+  releases.
+- `ThemePlugin.kt` is a Kotlin Tauri plugin registered by the inlined `theme` plugin in
+  `apps/web/src-tauri/src/lib.rs` (`plugin:theme|set_dark` from the web app; capability
+  `theme:default`). It paints the window/content background and flips status/navigation-bar
+  icon appearance to match the in-app theme on WebView < 140.
+- If you regenerate `gen/android`, port `MainActivity.kt` and `ThemePlugin.kt` back; they are
+  committed under `apps/web/src-tauri/gen/android/app/src/main/java/com/lohzi/notes/`.
 
 ### Debug build, emulator and logs
 
@@ -229,6 +241,15 @@ pnpm --filter @notes/web tauri android build --apk --debug
 
 The first build downloads Gradle 9.9.2, the Android Gradle Plugin and Kotlin dependencies into
 `~/.gradle` (several minutes) and compiles the Rust library for all four Android ABIs.
+
+To build only for ARM64 phones (recommended on disk-constrained machines), add
+`--target aarch64`; the build compiles just `arm64-v8a` and the output moves to the matching
+ABI directory:
+
+```bash
+pnpm --filter @notes/web tauri android build --apk --debug --target aarch64
+# -> apps/web/src-tauri/gen/android/app/build/outputs/apk/arm64/debug/app-arm64-debug.apk
+```
 
 APK (universal: `arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`):
 
@@ -255,6 +276,23 @@ The first launch shows the setup card with the server URL prefilled
 stored in `localStorage`; see the top of this runbook). Debug builds allow cleartext HTTP; release
 builds only allow HTTPS, so point them at the real hub.
 
+### Known Android notes
+
+- **WebView < 140 safe areas / IME**: the activity pads the content for system bars, cutouts and
+  the soft keyboard on WebView < 140; WebView >= 140 uses CSS `env(safe-area-inset-*)` and
+  `interactive-widget=resizes-content`. The web app exposes `<html data-keyboard='open'>` while
+  the keyboard is visible so the mobile dock/FAB can adjust.
+- **System bars follow the in-app theme**: `ThemePlugin.kt` receives the resolved System/Light/
+  Dark choice; the activity theme alone only follows the OS DayNight mode.
+- **Export vault on Android** falls back to the web app: Android WebView downloads may not reach
+  the user, so Settings shows "Use the web app at notes.lohzi.com to export." The endpoint is
+  `GET /api/v1/export` (zip of the vault).
+- **No keychain backend on Android**: the token is kept in browser `localStorage` (desktop builds
+  use the OS keychain when available).
+- **Debug vs release**: debug builds permit cleartext HTTP and are debuggable; release builds are
+  HTTPS-only and are signed only when `gen/android/keystore.properties` exists. A release APK has
+  not been produced yet — the built `0.2.2` APK is the universal debug APK.
+
 Live-reload development loop against a connected device/emulator (starts the Vite dev server and
 installs a debug build):
 
@@ -265,7 +303,9 @@ pnpm --filter @notes/web tauri android dev
 ### Release signing
 
 Create the upload keystore **once**, outside the repository, and keep it backed up: an installed
-app can only be updated by an APK signed with the same key.
+app can only be updated by an APK signed with the same key. No release-signed APK has been
+built yet (the current `0.2.2` APK is the universal debug build); these are the steps for the
+first signed release.
 
 ```bash
 mkdir -p "$HOME/keystores"
@@ -330,13 +370,13 @@ unknown apps for the file manager.
    `versionName`/`versionCode` are derived from `tauri.conf.json` on the next build.
 2. Run the full check from the repo root:
    ```bash
-   pnpm install --frozen-lockfile
-   pnpm check
+   ./scripts/pnpm.sh install --frozen-lockfile
+   ./scripts/pnpm.sh check
    ```
    (`lint`, `typecheck`, `test`, `build`, `format:check`).
 3. Commit the release and tag it:
    ```bash
-   git tag -a v0.1.0 -m "Notes v0.1.0"
+   git tag -a v0.2.2 -m "Notes v0.2.2"   # use the release version
    git push origin main --tags
    ```
 4. Build each platform from the same commit and record the artifacts:
@@ -348,7 +388,11 @@ unknown apps for the file manager.
      `apps/web/src-tauri/target/release/bundle/dmg/*.dmg`
    - Android: `apps/web/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk`
    - iOS: the PWA at `https://notes.lohzi.com` (native iOS optional, see above)
-5. Smoke-test each artifact: launch it, confirm the setup card defaults to
+5. Publish signed desktop artifacts to the update feed: build with the signing variables,
+   run `scripts/publish-updates.sh ... --dry-run`, inspect `latest.json`, then `--push`
+   (full flow in `runbooks/release.md`). `0.1.0` installs cannot auto-update and need one
+   manual install of `>= 0.2.1`.
+6. Smoke-test each artifact: launch it, confirm the setup card defaults to
    `https://notes.lohzi.com`, enter the token, and wait for the status bar to read `Live`.
    For Android also run `apksigner verify --print-certs` and install the APK on a device.
 

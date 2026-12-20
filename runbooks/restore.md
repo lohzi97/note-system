@@ -8,6 +8,9 @@ home server over SFTP (`RESTIC_REPOSITORY_HOME`). There is no separate CronJob
 pod: the hcloud volume can only be mounted by one pod, so the backup shares the
 server pod's read-only `/data` mount. Both repositories hold snapshots of
 `/data/vault`, `/data/db` and `/data/blobs` with retention 30 daily / 12 monthly.
+The live `notes-env` currently configures only the object-storage repository
+(Hetzner Object Storage `notes-lohzi`, hel1); the home-server copy and the git
+snapshot (`GIT_REPO`) are supported but not enabled.
 
 The `infra/backups/restore.sh` script works with the same image and environment
 as `backup.sh`. Snapshot paths are absolute, so data lands under
@@ -20,10 +23,13 @@ repository credentials as the `notes-env` Secret. For the SFTP repository add
 `-e HOME_SSH_KEY` and `-e SSH_KNOWN_HOSTS` as well.
 
 ```bash
+docker build -t notes-backup:test infra/backups
+docker build -f apps/server/Dockerfile -t notes-server:test .
+
 rm -rf /tmp/notes-restore && mkdir -p /tmp/notes-restore
 
 docker run --rm \
-  -e RESTIC_REPOSITORY='s3:https://<account-id>.r2.cloudflarestorage.com/notes-restic' \
+  -e RESTIC_REPOSITORY='s3:https://hel1.your-objectstorage.com/notes-lohzi' \
   -e RESTIC_PASSWORD='<restic passphrase>' \
   -e AWS_ACCESS_KEY_ID='<key>' \
   -e AWS_SECRET_ACCESS_KEY='<secret>' \
@@ -45,8 +51,8 @@ docker run --rm ... notes-backup:test \
 
 ```bash
 ls /tmp/notes-restore/data                        # vault, db, blobs
-find /tmp/notes-restore/data/vault -name '*.md' | wc -l            # ~153
-find /tmp/notes-restore/data/vault -type f ! -name '*.md' | wc -l  # ~82 assets
+find /tmp/notes-restore/data/vault -name '*.md' | wc -l            # seed is 153; newer notes may add more
+find /tmp/notes-restore/data/vault -type f ! -name '*.md' | wc -l  # seed is 82 assets; attachments add more
 du -sh /tmp/notes-restore/data
 ```
 
@@ -80,9 +86,9 @@ kubectl -n notes wait --for=delete pod -l app=notes-server --timeout=120s
 
 2. Restore the chosen snapshot locally (section 1), e.g. to `/tmp/notes-restore`.
 
-3. Start a helper pod that mounts the `notes-data` PVC (the helper uses
-   `notes-server:latest`; substitute the release tag from
-   `infra/k8s/kustomization.yaml` if you pin tags):
+3. Start a helper pod that mounts the `notes-data` PVC. Use the release tag
+   currently in `infra/k8s/kustomization.yaml` (`v0.3.5` at the time of
+   writing); the node has no `notes-server:latest` image:
 
 ```bash
 cat <<'EOF' | kubectl apply -f -
@@ -100,7 +106,7 @@ spec:
     fsGroup: 1000
   containers:
     - name: helper
-      image: notes-server:latest
+      image: notes-server:v0.3.5
       imagePullPolicy: IfNotPresent
       command: ["sleep", "3600"]
       volumeMounts:
@@ -133,7 +139,7 @@ let `rebuild-index` recreate the index.
 ```bash
 kubectl -n notes scale deployment/notes-server --replicas=1
 kubectl -n notes rollout status deployment/notes-server --timeout=120s
-kubectl -n notes exec deploy/notes-server -- node dist/index.js rebuild-index
+kubectl -n notes exec deploy/notes-server -c server -- node dist/index.js rebuild-index
 ```
 
 6. Verify:

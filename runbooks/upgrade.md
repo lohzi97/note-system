@@ -10,15 +10,26 @@ Avoid upgrading in the middle of an editing session.
 
 ## 1. Build and import the images
 
-Same as `runbooks/deploy.md` step 1:
+Same as `runbooks/deploy.md` step 1. Build a fresh tag for both images (the
+currently deployed tag is `v0.3.5` in `infra/k8s/kustomization.yaml`), then
+import them into the k3s node. The sudo password is the first line of stdin for
+`sudo -S`; never put it in argv/env/logs and unset it afterwards:
 
 ```bash
-TAG=v0.2.0
+TAG=v0.3.5   # or the next release tag
 docker build -f apps/server/Dockerfile -t "notes-server:${TAG}" .
-docker save "notes-server:${TAG}" | ssh devhetzner "sudo k3s ctr images import -"
 docker build -t "notes-backup:${TAG}" infra/backups
-docker save "notes-backup:${TAG}" | ssh devhetzner "sudo k3s ctr images import -"
+
+read -rs SUDO_PASS   # or load it privately; never echo it
+( printf '%s\n' "$SUDO_PASS"; docker save "notes-server:${TAG}" ) |
+  ssh devhetzner "sudo -S -p '' k3s ctr images import -"
+( printf '%s\n' "$SUDO_PASS"; docker save "notes-backup:${TAG}" ) |
+  ssh devhetzner "sudo -S -p '' k3s ctr images import -"
+unset SUDO_PASS
 ```
+
+The Deployment uses `imagePullPolicy: IfNotPresent`, so the imported images are
+used without a registry.
 
 ## 2. Bump the kustomize image tags
 
@@ -28,9 +39,9 @@ are the two containers of the same pod):
 ```yaml
 images:
   - name: notes-server
-    newTag: v0.2.0
+    newTag: v0.3.5
   - name: notes-backup
-    newTag: v0.2.0
+    newTag: v0.3.5
 ```
 
 Review what will change:
@@ -39,8 +50,8 @@ Review what will change:
 kubectl kustomize infra/k8s | grep 'image:'
 ```
 
-`kubectl apply -k` does not touch the `notes-env` Secret, the `notes-tls`
-Secret, or the `notes-data` PVC.
+`kubectl apply -k` does not touch the `notes-env` Secret (owned by the
+SealedSecret controller), the `notes-tls` Secret, or the `notes-data` PVC.
 
 ## 3. Apply and watch the rollout
 
@@ -54,7 +65,7 @@ The rollout replaces the old pod; expect the readiness probe to take a few
 seconds while the server opens the SQLite index. No manual DB migration step
 exists: the SQLite index is rebuildable, and if a release changes the index
 format follow its release notes (worst case:
-`kubectl -n notes exec deploy/notes-server -- node dist/index.js rebuild-index`).
+`kubectl -n notes exec deploy/notes-server -c server -- node dist/index.js rebuild-index`).
 
 ## 4. Verify
 

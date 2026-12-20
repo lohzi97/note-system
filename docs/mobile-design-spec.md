@@ -1,6 +1,6 @@
 # Mobile design spec (phones, `< 768px`)
 
-Status: **v1 — synthesised 2026-12-19** from three independent reviews (IA/navigation, touch ergonomics, visual design) of the first Android build. Binding for the mobile implementation; the desktop layout (≥ 768px) must stay pixel-identical.
+Status: **implemented** (commits `c75a683`…`3c7a3b3`, deployed as PWA v0.3.4; later polish in v0.3.5). v1 was synthesised 2026-12-19 from three independent reviews (IA/navigation, touch ergonomics, visual design) of the first Android build. Binding for the mobile implementation; the desktop layout (≥ 768px) must stay pixel-identical.
 
 ## 0. Why
 
@@ -135,7 +135,7 @@ Keep every existing `data-testid`; new ones: `mobile-app-bar`, `mobile-list`, `m
 9. Search filters while typing and results stay visible above the keyboard; back closes search without leaving List.
 10. Browse is full-screen; choosing a folder returns to List in that scope; Trash lists only trashed notes with Restore; Settings only reachable from Browse; theme set only in Settings via a 44 px segmented control.
 11. Contrast: body/meta ≥ 4.5:1 in both themes; split/divider lines ≥ 3:1; `<meta name="theme-color">` present for both schemes.
-12. Desktop (≥ 768 px): DOM/classes of sidebar, list, workspace, settings unchanged; all existing unit tests and the 10-scenario e2e suite stay green.
+12. Desktop (≥ 768 px): DOM/classes of sidebar, list, workspace, settings unchanged; all existing unit tests and the desktop e2e suite (`notes.spec.ts`) stay green.
 
 ## 7. Out of scope (v1)
 
@@ -154,6 +154,12 @@ state-based (optionally settling CSS animations).
 | `@notes/web` unit tests | 25 files / 174 tests passed |
 | `@notes/web` lint / typecheck | passed |
 | Android debug build + emulator (Pixel_10 AVD, API 36, WebView 134) | passed, screenshots below |
+
+For current counts (they grow with each phase) run `./scripts/pnpm.sh check` and
+`./scripts/pnpm.sh --filter @notes/web test:e2e` instead of trusting the numbers above. At the
+Phase 5 release the gate reported **496 unit tests, 39 e2e** (desktop 11 · mobile 14 ·
+mobile-small 14); the Playwright projects are `desktop` (`notes.spec.ts`), `mobile` (Pixel 7)
+and `mobile-small` (360×800), with `retries` 0.
 
 Fixes made during verification:
 
@@ -196,3 +202,7 @@ Android emulator evidence (installed with `adb install -r`, existing login prese
   system bars, so the status-bar band keeps the window background (white) in dark mode. Fixing it
   means setting the window/content background for the resolved theme in `MainActivity.kt` or
   drawing edge-to-edge on WebView < 140.
+
+Resolved after M3: system-bar bands and status/navigation icon colours now follow the in-app
+theme through the Android `ThemePlugin.kt` (`plugin:theme|set_dark`, commit `c8978c7`), and
+`MainActivity.kt` pads for IME insets on WebView < 140 with `adjustResize` in the manifest.
