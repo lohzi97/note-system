@@ -328,7 +328,7 @@ describe('convertExport', () => {
     expect(content).toContain('[gone](missing.pdf) ![nope](missing.png)');
   });
 
-  it('uses the header title for the output filename and keeps headers of metadata-less pages', async () => {
+  it('uses the header title for the output filename and cleans custom properties on metadata-less pages', async () => {
     const source = await makeTempDir();
     const dest = await makeTempDir();
     await writeFixture(
@@ -350,7 +350,9 @@ describe('convertExport', () => {
     expect(better).toContain('title: Better Title\n');
     const plain = await readFile(path.join(dest, 'Notes', 'Plain.md'), 'utf8');
     expect(plain).toContain('title: Plain\n');
-    expect(plain).toContain('\n# Heading in Body\n\nArchive: Yes\n\nPlain body.\n');
+    expect(plain).toContain('properties:\n  Archive: Yes\n');
+    expect(plain).toContain('\n# Heading in Body\n\nPlain body.\n');
+    expect(plain).not.toContain('\nArchive: Yes\n');
   });
 
   it('records invalid YAML frontmatter as an error and keeps converting other pages', async () => {

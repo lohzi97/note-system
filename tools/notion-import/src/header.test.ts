@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { parseDocument } from 'yaml';
-import { isValidTimeZone, parseNotionDateTime, parsePageText, serialisePage } from './header';
+import {
+  FrontmatterError,
+  isValidTimeZone,
+  migratePropertyLines,
+  parseNotionDateTime,
+  parsePageText,
+  serialisePage,
+} from './header';
 
 function frontmatterOf(content: string): Record<string, unknown> {
   const lines = content.split('\n');
@@ -42,6 +49,19 @@ describe('parseNotionDateTime', () => {
     );
     expect(parseNotionDateTime('not a date', 'Asia/Kuala_Lumpur')).toBeNull();
     expect(parseNotionDateTime('January 24, 2025 1:36 PM', 'Not/AZone')).toBeNull();
+  });
+
+  it('parses date-only Notion values at midnight in the zone', () => {
+    expect(parseNotionDateTime('2025/07/12', 'Asia/Kuala_Lumpur')).toBe(
+      '2025-07-12T00:00:00+08:00',
+    );
+    expect(parseNotionDateTime('2025-07-12', 'Asia/Kuala_Lumpur')).toBe(
+      '2025-07-12T00:00:00+08:00',
+    );
+    expect(parseNotionDateTime('July 12, 2025', 'Asia/Kuala_Lumpur')).toBe(
+      '2025-07-12T00:00:00+08:00',
+    );
+    expect(parseNotionDateTime('2025/02/30', 'Asia/Kuala_Lumpur')).toBeNull();
   });
 
   it('validates time zones', () => {
@@ -228,7 +248,7 @@ describe('parsePageText', () => {
     expect(parsed.tags).toEqual(['one']);
   });
 
-  it('keeps the whole file as body when no Notion metadata lines are present', () => {
+  it('moves a leading custom property block into frontmatter and keeps the heading in the body', () => {
     const text = [
       '# Heading in Body',
       '',
@@ -247,15 +267,142 @@ describe('parsePageText', () => {
 
     expect(page.title).toBe('Fallback Title');
     expect(page.frontmatter.title).toBe('Fallback Title');
-    expect(page.frontmatter.created).toBeUndefined();
-    expect(page.frontmatter.updated).toBeUndefined();
+    expect(page.frontmatter.created).toBe('2025-01-01T13:00:00+08:00');
+    expect(page.frontmatter.updated).toBe('2025-01-02T13:00:00+08:00');
     expect(page.frontmatter.tags).toBeUndefined();
-    expect(page.frontmatter.properties).toBeUndefined();
-    expect(page.body).toBe(text.replace(/\n+$/, ''));
+    expect(page.frontmatter.properties).toEqual({ Archive: 'Yes' });
+    expect(page.body).toBe('# Heading in Body\n\nSome content');
 
     const serialised = serialisePage(page.frontmatter, page.body);
     expect(serialised).toContain('\n# Heading in Body\n');
-    expect(serialised).toContain('Archive: Yes');
+    expect(serialised).not.toContain('\nArchive: Yes\n');
+    expect(frontmatterOf(serialised).properties).toEqual({ Archive: 'Yes' });
+
+    const again = parsePageText(serialised, {
+      fallbackTitle: 'Fallback Title',
+      timeZone: 'Asia/Kuala_Lumpur',
+    });
+    expect(serialisePage(again.frontmatter, again.body)).toBe(serialised);
+  });
+
+  it('moves a property block that starts at the first non-empty body line', () => {
+    const text = ['Archive: No', 'Status: Draft', '', 'Body line', ''].join('\n');
+
+    const page = parsePageText(text, {
+      fallbackTitle: 'Property Page',
+      timeZone: 'Asia/Kuala_Lumpur',
+    });
+
+    expect(page.title).toBe('Property Page');
+    expect(page.frontmatter.created).toBeUndefined();
+    expect(page.frontmatter.updated).toBeUndefined();
+    expect(page.frontmatter.properties).toEqual({ Archive: 'No', Status: 'Draft' });
+    expect(page.body).toBe('Body line');
+  });
+
+  it('parses Created, Last edited and Date property values when the fields are absent', () => {
+    const dated = parsePageText(
+      [
+        '# Dated',
+        '',
+        'Created: July 12, 2025 3:07 PM',
+        'Last edited: July 13, 2025 4:05 AM',
+        'Archive: No',
+        '',
+        'Body',
+      ].join('\n'),
+      { fallbackTitle: 'Dated', timeZone: 'Asia/Kuala_Lumpur' },
+    );
+    expect(dated.frontmatter.created).toBe('2025-07-12T15:07:00+08:00');
+    expect(dated.frontmatter.updated).toBe('2025-07-13T04:05:00+08:00');
+    expect(dated.frontmatter.properties).toEqual({ Archive: 'No' });
+
+    const simple = parsePageText(['Date: 2025/07/12', '', 'Body'].join('\n'), {
+      fallbackTitle: 'Dated by Day',
+      timeZone: 'Asia/Kuala_Lumpur',
+    });
+    expect(simple.frontmatter.created).toBe('2025-07-12T00:00:00+08:00');
+    expect(simple.frontmatter.updated).toBeUndefined();
+    expect(simple.frontmatter.properties).toBeUndefined();
+    expect(simple.body).toBe('Body');
+  });
+
+  it('does not overwrite existing created/updated values from a property block', () => {
+    const text = [
+      '---',
+      'title: Keep',
+      'created: 2000-01-01T00:00:00+08:00',
+      '---',
+      'Created: July 12, 2025 3:07 PM',
+      'Last edited: July 13, 2025 4:05 AM',
+      'Archive: Yes',
+      '',
+      'Body',
+    ].join('\n');
+
+    const page = parsePageText(text, {
+      fallbackTitle: 'Keep',
+      timeZone: 'Asia/Kuala_Lumpur',
+    });
+
+    expect(page.frontmatter.created).toBe('2000-01-01T00:00:00+08:00');
+    expect(page.frontmatter.updated).toBe('2025-07-13T04:05:00+08:00');
+    expect(page.frontmatter.properties).toEqual({ Archive: 'Yes' });
+    expect(page.body).toBe('Body');
+  });
+
+  it('moves a custom property block that follows a recognised header', () => {
+    const text = [
+      '# Mixed',
+      '',
+      'Created time: July 12, 2025 3:07 PM',
+      'Tags: one',
+      '',
+      'Status: Draft',
+      'Archive: No',
+      '',
+      'Body',
+    ].join('\n');
+
+    const page = parsePageText(text, {
+      fallbackTitle: 'Fallback',
+      timeZone: 'Asia/Kuala_Lumpur',
+    });
+
+    expect(page.title).toBe('Mixed');
+    expect(page.frontmatter.created).toBe('2025-07-12T15:07:00+08:00');
+    expect(page.frontmatter.updated).toBeUndefined();
+    expect(page.frontmatter.tags).toEqual(['one']);
+    expect(page.frontmatter.properties).toEqual({ Status: 'Draft', Archive: 'No' });
+    expect(page.body).toBe('Body');
+  });
+
+  it('ends the property block at content lines and preserves markdown-looking first lines', () => {
+    const adjacent = parsePageText(['Archive: Yes', 'Body directly after', ''].join('\n'), {
+      fallbackTitle: 'Adjacent',
+      timeZone: 'Asia/Kuala_Lumpur',
+    });
+    expect(adjacent.frontmatter.properties).toEqual({ Archive: 'Yes' });
+    expect(adjacent.body).toBe('Body directly after');
+
+    const markdown = ['- item', 'Key: value', '', 'Body'].join('\n');
+    const kept = parsePageText(markdown, {
+      fallbackTitle: 'Markdown',
+      timeZone: 'Asia/Kuala_Lumpur',
+    });
+    expect(kept.frontmatter.properties).toBeUndefined();
+    expect(kept.body).toBe(markdown);
+  });
+
+  it('does not move property lines when the body would become empty', () => {
+    const text = ['Archive: Yes', 'Status: Draft', ''].join('\n');
+    const page = parsePageText(text, {
+      fallbackTitle: 'Only Properties',
+      timeZone: 'Asia/Kuala_Lumpur',
+    });
+
+    expect(page.frontmatter.properties).toBeUndefined();
+    expect(page.body).toBe('Archive: Yes\nStatus: Draft');
   });
 
   it('warns and skips an implausible header date', () => {
@@ -315,5 +462,117 @@ describe('parsePageText', () => {
         '',
       ].join('\n'),
     );
+  });
+});
+
+describe('migratePropertyLines', () => {
+  const timeZone = 'Asia/Kuala_Lumpur';
+  const serverContent = [
+    '---',
+    'id: 11111111-1111-1111-1111-111111111111',
+    'title: Page',
+    'source: notion',
+    '---',
+    '',
+    '# Page',
+    '',
+    'Archive: No',
+    'Created: July 12, 2025 3:07 PM',
+    'Last edited: July 13, 2025 4:05 AM',
+    '',
+    'Content line',
+    '',
+  ].join('\n');
+
+  it('moves the property block out of server content and preserves existing frontmatter', () => {
+    const result = migratePropertyLines(serverContent, { timeZone });
+
+    expect(result.changed).toBe(true);
+    expect(result.added).toEqual(['created', 'updated', 'properties']);
+    expect(result.properties).toEqual(['Archive']);
+    expect(result.warnings).toEqual([]);
+    const parsed = frontmatterOf(result.content);
+    expect(parsed.id).toBe('11111111-1111-1111-1111-111111111111');
+    expect(parsed.title).toBe('Page');
+    expect(parsed.source).toBe('notion');
+    expect(parsed.created).toBe('2025-07-12T15:07:00+08:00');
+    expect(parsed.updated).toBe('2025-07-13T04:05:00+08:00');
+    expect(parsed.properties).toEqual({ Archive: 'No' });
+    expect(result.content.endsWith('---\n\n# Page\n\nContent line\n')).toBe(true);
+    expect(result.content).not.toContain('\nArchive: No\n');
+
+    const again = migratePropertyLines(result.content, { timeZone });
+    expect(again.changed).toBe(false);
+    expect(again.content).toBe(result.content);
+  });
+
+  it('leaves content without a property block untouched', () => {
+    const clean = [
+      '---',
+      'id: 11111111-1111-1111-1111-111111111111',
+      'title: Clean',
+      'source: notion',
+      '---',
+      '',
+      '# Clean',
+      '',
+      'Body',
+      '',
+    ].join('\n');
+    const result = migratePropertyLines(clean, { timeZone });
+
+    expect(result.changed).toBe(false);
+    expect(result.content).toBe(clean);
+    expect(result.added).toEqual([]);
+  });
+
+  it('merges only missing properties and keeps existing created/updated', () => {
+    const content = [
+      '---',
+      'id: 11111111-1111-1111-1111-111111111111',
+      'title: Existing',
+      'created: 2000-01-01T00:00:00+08:00',
+      'updated: 2001-01-01T00:00:00+08:00',
+      'properties:',
+      '  Status: Keep',
+      '---',
+      '# Existing',
+      '',
+      'Status: Other',
+      'Archive: No',
+      'Created: July 12, 2025 3:07 PM',
+      '',
+      'Body',
+      '',
+    ].join('\n');
+
+    const result = migratePropertyLines(content, { timeZone });
+
+    expect(result.changed).toBe(true);
+    expect(result.added).toEqual(['properties']);
+    expect(result.properties).toEqual(['Archive']);
+    const parsed = frontmatterOf(result.content);
+    expect(parsed.created).toBe('2000-01-01T00:00:00+08:00');
+    expect(parsed.updated).toBe('2001-01-01T00:00:00+08:00');
+    expect(parsed.properties).toEqual({ Status: 'Keep', Archive: 'No' });
+    expect(result.content.endsWith('# Existing\n\nBody\n')).toBe(true);
+  });
+
+  it('creates frontmatter when content has none', () => {
+    const result = migratePropertyLines(['Date: 2025/07/12', '', 'Body', ''].join('\n'), {
+      timeZone,
+    });
+
+    expect(result.changed).toBe(true);
+    expect(result.added).toEqual(['created']);
+    const parsed = frontmatterOf(result.content);
+    expect(parsed.created).toBe('2025-07-12T00:00:00+08:00');
+    expect(result.content.endsWith('---\nBody\n')).toBe(true);
+  });
+
+  it('throws on invalid frontmatter', () => {
+    expect(() =>
+      migratePropertyLines('---\ntitle: [unclosed\n---\nDate: 2025/07/12\n\nBody\n', { timeZone }),
+    ).toThrow(FrontmatterError);
   });
 });

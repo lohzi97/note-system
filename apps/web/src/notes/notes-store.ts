@@ -146,7 +146,36 @@ const utf8Length = (text: string): number => new TextEncoder().encode(text).byte
 /** One-line plain-text excerpt of a note body for mobile list rows. */
 export function noteSnippet(content: string): string {
   const { body } = parseDocument(content);
-  return body
+  const propertyLine = /^[A-Z][A-Za-z0-9 _/-]{0,40}:\s+\S/;
+  const lines = body.split(/\r?\n/);
+  let index = 0;
+  const skipBlankLines = (): void => {
+    while (index < lines.length && (lines[index] ?? '').trim() === '') index += 1;
+  };
+  skipBlankLines();
+  let headingLine = '';
+  if (/^\s{0,3}#{1,6}\s+/.test(lines[index] ?? '')) {
+    headingLine = lines[index] ?? '';
+    index += 1;
+    skipBlankLines();
+  }
+  let skippedProperties = false;
+  for (;;) {
+    let moved = false;
+    while (index < lines.length && propertyLine.test(lines[index] ?? '')) {
+      skippedProperties = true;
+      moved = true;
+      index += 1;
+    }
+    if (!moved) break;
+    skipBlankLines();
+  }
+  let source = body;
+  if (skippedProperties) {
+    const rest = lines.slice(index).join('\n');
+    source = headingLine === '' ? rest : `${headingLine}\n${rest}`;
+  }
+  return source
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/`([^`]*)`/g, '$1')
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')

@@ -5,16 +5,19 @@
   "type": "module",
   "scripts": {
     "start": "tsx src/cli.ts",
+    "apply": "tsx src/apply-live.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "lint": "eslint ."
   },
   "dependencies": {
+    "ws": "^8.23.3",
     "yaml": "^2",
     "zod": "^4"
   },
   "devDependencies": {
     "@types/node": "^24.19.5",
+    "@types/ws": "^8.18.2",
     "tsx": "^4",
     "typescript": "^5",
     "vitest": "^3"
