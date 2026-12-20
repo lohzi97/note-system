@@ -1,4 +1,10 @@
 import { useEffect, useState } from 'react';
+import {
+  exportVault,
+  formatExportSize,
+  isAndroidTauri,
+  type ExportOutcome,
+} from '../export/exportVault';
 import { getAutostartEnabled, setAutostartEnabled } from '../tauri/desktop';
 import { isDesktopTauri } from '../tauri/is-tauri';
 import { SegmentedThemeToggle } from '../theme';
@@ -43,6 +49,9 @@ export function SettingsView({ onClose, mobile = false }: SettingsViewProps) {
   const [testing, setTesting] = useState(false);
   const [result, setResult] = useState<ConnectionResult | null>(null);
   const [saved, setSaved] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [exportStatus, setExportStatus] = useState<ExportOutcome | null>(null);
+  const androidTauri = isAndroidTauri();
 
   useEffect(() => {
     setServerUrl(storedServerUrl);
@@ -113,6 +122,83 @@ export function SettingsView({ onClose, mobile = false }: SettingsViewProps) {
     setResult(outcome);
     setTesting(false);
   };
+
+  const handleExport = async () => {
+    setExporting(true);
+    setExportStatus(null);
+    const outcome = await exportVault();
+    setExporting(false);
+    if (outcome.status !== 'cancelled') setExportStatus(outcome);
+  };
+
+  const dataSection = (
+    <section
+      data-testid="settings-data"
+      aria-label="Data"
+      className={
+        mobile
+          ? 'mx-4 mt-6 rounded-xl border border-line bg-pane p-4'
+          : 'mt-8 rounded-xl border border-line p-4'
+      }
+    >
+      <h3 className="text-base font-semibold text-fg">Data</h3>
+      <p
+        className={
+          mobile
+            ? 'mt-2 text-[13px] leading-[18px] text-fg-muted'
+            : 'mt-2 text-sm text-fg-secondary'
+        }
+      >
+        Markdown files and attachments exactly as stored on the server.
+      </p>
+      <button
+        type="button"
+        data-testid="export-vault"
+        onClick={() => void handleExport()}
+        disabled={exporting}
+        className={
+          mobile
+            ? 'mt-3 inline-flex h-11 items-center rounded-xl border border-line-strong bg-raised px-4 text-[15px] leading-5 font-medium text-fg-secondary transition-colors duration-150 active:bg-hover disabled:bg-control disabled:text-fg-muted'
+            : 'mt-3 rounded-md border border-line-strong px-3 py-1.5 text-sm font-medium text-fg-secondary hover:bg-hover disabled:opacity-50'
+        }
+      >
+        {exporting ? 'Preparing…' : 'Export vault (.zip)'}
+      </button>
+      {androidTauri && (
+        <p
+          data-testid="export-vault-android-hint"
+          className={
+            mobile ? 'mt-2 text-[13px] leading-[18px] text-fg-faint' : 'mt-2 text-xs text-fg-faint'
+          }
+        >
+          Use the web app at notes.lohzi.com to export.
+        </p>
+      )}
+      {exportStatus?.status === 'saved' && (
+        <p
+          data-testid="export-status"
+          role="status"
+          className={
+            mobile ? 'mt-2 text-[13px] leading-[18px] text-fg-muted' : 'mt-2 text-sm text-fg-muted'
+          }
+        >
+          {exportStatus.method === 'file' ? 'Saved' : 'Downloaded'} {exportStatus.filename} (
+          {formatExportSize(exportStatus.bytes)}).
+        </p>
+      )}
+      {exportStatus?.status === 'error' && (
+        <p
+          data-testid="export-error"
+          role="alert"
+          className={
+            mobile ? 'mt-2 text-[13px] leading-[18px] text-danger' : 'mt-2 text-sm text-danger'
+          }
+        >
+          Export failed: {exportStatus.error}
+        </p>
+      )}
+    </section>
+  );
 
   const desktopSection = (
     <section
@@ -275,7 +361,8 @@ export function SettingsView({ onClose, mobile = false }: SettingsViewProps) {
                 className="mt-1 h-11 w-full rounded-xl border border-line-strong bg-raised px-3 text-base text-fg focus:border-accent focus:outline-none"
               />
               <span className="mt-1 block text-[13px] leading-[18px] text-fg-muted">
-                With or without <code>https://</code>; a trailing slash is fine.
+                With or without <code className="font-sans">https://</code>; a trailing slash is
+                fine.
               </span>
             </label>
 
@@ -327,6 +414,7 @@ export function SettingsView({ onClose, mobile = false }: SettingsViewProps) {
                 : ''}
           </p>
 
+          {dataSection}
           {desktopOnly && desktopSection}
         </div>
       </section>
@@ -376,7 +464,7 @@ export function SettingsView({ onClose, mobile = false }: SettingsViewProps) {
               className="mt-1 w-full rounded-md border border-line-strong px-3 py-2 text-sm text-fg focus:border-accent focus:outline-none"
             />
             <span className="mt-1 block text-xs text-fg-faint">
-              With or without <code>https://</code>; a trailing slash is fine.
+              With or without <code className="font-sans">https://</code>; a trailing slash is fine.
             </span>
           </label>
 
@@ -424,6 +512,7 @@ export function SettingsView({ onClose, mobile = false }: SettingsViewProps) {
           </div>
         </div>
 
+        {dataSection}
         {desktop && desktopSection}
       </div>
     </section>

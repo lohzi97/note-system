@@ -19,7 +19,13 @@
     },
     {
       "identifier": "fs:allow-write-file",
-      "allow": [{ "path": "$HOME/Notes" }, { "path": "$HOME/Notes/**" }]
+      "allow": [
+        { "path": "$HOME/Notes" },
+        { "path": "$HOME/Notes/**" },
+        { "path": "$DOWNLOAD/**" },
+        { "path": "$DOCUMENT/**" },
+        { "path": "$DESKTOP/**" }
+      ]
     },
     {
       "identifier": "fs:allow-read-dir",

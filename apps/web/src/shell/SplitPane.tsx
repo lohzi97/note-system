@@ -171,7 +171,7 @@ export function SplitPane({ mode, editor, preview }: SplitPaneProps) {
           onKeyDown={handleDividerKeyDown}
           className={`relative shrink-0 touch-none outline-none transition-colors focus-visible:bg-accent ${
             isNarrow ? 'h-2 w-full cursor-row-resize' : 'h-full w-2 cursor-col-resize'
-          } ${dragging ? 'bg-accent' : 'bg-line hover:bg-accent-muted'}`}
+          } ${dragging ? 'bg-accent' : 'bg-fg-muted hover:bg-accent'}`}
         />
       )}
       {showPreview && (
