@@ -161,10 +161,10 @@ mod tray {
         }
     }
 
-    /// Creates the tray icon (Show Notes / Sync status / Quit) and registers the shared state.
+    /// Creates the tray icon (Show NoteSy / Sync status / Quit) and registers the shared state.
     /// A failed tray build is logged but never prevents the app from starting.
     pub fn setup(app: &tauri::App) -> tauri::Result<()> {
-        let show_item = MenuItem::with_id(app, MENU_SHOW, "Show Notes", true, None::<&str>)?;
+        let show_item = MenuItem::with_id(app, MENU_SHOW, "Show NoteSy", true, None::<&str>)?;
         let status_item = MenuItem::with_id(app, MENU_STATUS, DEFAULT_STATUS, false, None::<&str>)?;
         let quit_item = MenuItem::with_id(app, MENU_QUIT, "Quit", true, None::<&str>)?;
         let separator = PredefinedMenuItem::separator(app)?;
@@ -178,7 +178,7 @@ mod tray {
         let icon = Image::from_bytes(include_bytes!("../icons/32x32.png"))?;
         let built = TrayIconBuilder::with_id(TRAY_ID)
             .icon(icon)
-            .tooltip("Notes")
+            .tooltip("NoteSy")
             .menu(&menu)
             .show_menu_on_left_click(false)
             .on_menu_event(|app, event| match event.id().as_ref() {

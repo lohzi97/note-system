@@ -264,7 +264,7 @@ export function SettingsView({ onClose, mobile = false }: SettingsViewProps) {
               className="mt-0.5 h-4 w-4 rounded border-line-strong"
             />
             <span>
-              <span className="text-sm font-medium text-fg-secondary">Start Notes at login</span>
+              <span className="text-sm font-medium text-fg-secondary">Start NoteSy at login</span>
               {autostart === null && (
                 <span
                   data-testid="settings-autostart-hint"

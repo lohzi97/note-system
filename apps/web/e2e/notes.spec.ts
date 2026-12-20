@@ -399,7 +399,7 @@ test('10. PWA manifest and icons are served', async ({ request }) => {
   const builtManifest = JSON.parse(readFileSync(join(distDir, 'manifest.webmanifest'), 'utf8')) as {
     name: string;
   };
-  expect(builtManifest.name).toBe('Notes');
+  expect(builtManifest.name).toBe('NoteSy');
   const contentTypes: Record<string, string> = {
     '.webmanifest': 'application/manifest+json',
     '.png': 'image/png',
@@ -434,7 +434,7 @@ test('10. PWA manifest and icons are served', async ({ request }) => {
       display: string;
       icons: { src: string; sizes: string; type: string }[];
     };
-    expect(manifest.name).toBe('Notes');
+    expect(manifest.name).toBe('NoteSy');
     expect(manifest.display).toBe('standalone');
     expect(manifest.icons.map((icon) => icon.src)).toEqual([
       'pwa-192x192.png',

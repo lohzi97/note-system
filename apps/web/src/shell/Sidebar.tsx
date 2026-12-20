@@ -41,7 +41,7 @@ export function Sidebar() {
       className="relative flex w-60 shrink-0 flex-col border-r border-line bg-sidebar"
     >
       <div className="flex items-center justify-between gap-2 px-3 pb-2 pt-3">
-        <h1 className="text-base font-semibold tracking-tight text-fg">Notes</h1>
+        <h1 className="text-base font-semibold tracking-tight text-fg">NoteSy</h1>
       </div>
 
       <div id="sidebar-nav" className="flex min-h-0 flex-1 flex-col">
