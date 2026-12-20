@@ -1,7 +1,8 @@
-# note-system
+# NoteSy
 
-Personal, local-first markdown note system. Plain `.md` files on a Hetzner Cloud volume are the
-source of truth; every device syncs over HTTPS + WebSocket through `https://notes.lohzi.com`.
+NoteSy (Note + System/Sync) is a personal, local-first markdown note system. Plain `.md` files on
+a Hetzner Cloud volume are the source of truth; every device syncs over HTTPS + WebSocket through
+`https://notes.lohzi.com`.
 Design and history live in [PLAN.md](./PLAN.md); the operating manual for AI agents is
 [AGENTS.md](./AGENTS.md).
 

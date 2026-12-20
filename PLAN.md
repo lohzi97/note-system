@@ -1,4 +1,6 @@
-# Personal Note System — Build Plan
+# NoteSy — Build Plan
+
+Product name: **NoteSy** (Note + System/Sync), renamed from "Notes" on 2026-12-20 with the owner's icon; the repo, `@notes/*` package scope, `com.lohzi.notes` identifier and `notes` server/domain infrastructure keep their historical names.
 
 Status: **v0.3 — Phases 0–5 complete; PWA v0.3.5 deployed, desktop 0.2.2 on the update feed** · 2026-12-20 · Owner: lohzi
 
@@ -33,6 +35,7 @@ Status: **v0.3 — Phases 0–5 complete; PWA v0.3.5 deployed, desktop 0.2.2 on 
 | 2026-12-20 | Android theme bands | Native status/gesture bands + system-bar icons follow the in-app theme via a Tauri `theme` plugin (`a30ee29`) |
 | 2026-12-20 | **Live migration** | Importer now moves custom Notion property blocks (`Archive:/Created:/…`) into frontmatter; applied to the live vault over the sync protocol: 22 notes, 0 conflicts, idempotent re-run = 0; verified all 131 untouched notes byte-identical to the seed (YAML-aware). Two tombstones (`Notes/JAV.md`, `Untitled.md`) are agent test notes created on the production-connected emulator — never part of the vault; they age out of Trash in 30 days. **Rule added:** emulator/production-connected testing must never create, edit or delete notes; mutations only against local servers |
 | 2026-12-20 | **5 · History, wiki links, export, polish** | Accepted — server history/revision/export endpoints; History dialog (desktop modal / mobile sheet) with line diff, rendered preview and byte-identical restore; `[[wiki links]]` with resolution, create-on-click, `[[` autocomplete and Backlinks on both surfaces; Settings → Export vault (.zip); importer cleanup + live migration; PWA 192 icon, divider/helper polish. Gate: **496 unit tests, 39 e2e** (desktop 11 · Pixel 7 14 · 360×800 14). Deployed **v0.3.5** (PWA; history + export verified live); desktop **0.2.2** signed and published to the update feed (first in-app updater release); APK 0.2.2 built (`14b9974`) |
+| 2026-12-20 | **Rebrand to NoteSy** | Product renamed "Notes" → **NoteSy** with the owner's teal book/network icon: Tauri `productName`, window title, tray tooltip/menu, desktop sidebar heading, Settings copy, Android launcher label and PWA manifest/`<title>`/icons (192/256/512, favicon, apple-touch-icon); desktop 0.2.3 bundles are `NoteSy_0.2.3_amd64.deb` / `NoteSy_0.2.3_amd64.AppImage`. Identifier `com.lohzi.notes`, `@notes/*` packages, `notes-server` images, namespace and `notes.lohzi.com` unchanged. PWA/server v0.3.5 and desktop 0.2.2 remain the last published releases |
 
 ## 1. Goal
 

@@ -129,7 +129,7 @@ pnpm --filter @notes/web tauri build
 
 Artifacts:
 
-- `apps/web/src-tauri/target/release/bundle/macos/Notes.app`
+- `apps/web/src-tauri/target/release/bundle/macos/NoteSy.app`
 - `apps/web/src-tauri/target/release/bundle/dmg/*.dmg`
 
 Optional universal binary (runs on Intel and Apple Silicon):
@@ -213,7 +213,7 @@ Settings that matter:
 
 - `app/build.gradle.kts`: `applicationId = "com.lohzi.notes"`, `namespace = "com.lohzi.notes"`,
   `minSdk = 24`, `compileSdk = 36`, `targetSdk = 36`. The shared `tauri.conf.json` already
-  supplies `productName: Notes` and `identifier: com.lohzi.notes`, so no
+  supplies `productName: NoteSy` and `identifier: com.lohzi.notes`, so no
   `tauri.android.conf.json` override is needed.
 - `gen/android/app/tauri.properties`, `tauri.settings.gradle`, `tauri.build.gradle.kts`,
   `app/src/main/assets/tauri.conf.json` and `app/src/main/jniLibs/**/*.so` are generated on
@@ -376,7 +376,7 @@ unknown apps for the file manager.
    (`lint`, `typecheck`, `test`, `build`, `format:check`).
 3. Commit the release and tag it:
    ```bash
-   git tag -a v0.2.2 -m "Notes v0.2.2"   # use the release version
+   git tag -a v0.2.2 -m "NoteSy v0.2.2"   # use the release version
    git push origin main --tags
    ```
 4. Build each platform from the same commit and record the artifacts:
@@ -384,7 +384,7 @@ unknown apps for the file manager.
      `apps/web/src-tauri/target/release/bundle/appimage/*.AppImage`
    - Windows: `apps\web\src-tauri\target\release\bundle\nsis\*.exe`,
      `apps\web\src-tauri\target\release\bundle\msi\*.msi`
-   - macOS: `apps/web/src-tauri/target/release/bundle/macos/Notes.app`,
+   - macOS: `apps/web/src-tauri/target/release/bundle/macos/NoteSy.app`,
      `apps/web/src-tauri/target/release/bundle/dmg/*.dmg`
    - Android: `apps/web/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk`
    - iOS: the PWA at `https://notes.lohzi.com` (native iOS optional, see above)

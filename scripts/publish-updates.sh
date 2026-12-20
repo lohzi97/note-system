@@ -19,9 +19,9 @@
 #   scripts/publish-updates.sh --version 0.2.0 --from target/release/bundle \
 #     --out /tmp/notes-updates --notes "What changed" [--dry-run | --push]
 #   scripts/publish-updates.sh --version 0.2.0 --out /tmp/notes-updates \
-#     --artifact linux-x86_64=.../Notes_0.2.0_amd64.AppImage \
-#     --artifact windows-x86_64=.../Notes_0.2.0_x64-setup.exe \
-#     --artifact darwin-aarch64=.../Notes.app.tar.gz \
+#     --artifact linux-x86_64=.../NoteSy_0.2.0_amd64.AppImage \
+#     --artifact windows-x86_64=.../NoteSy_0.2.0_x64-setup.exe \
+#     --artifact darwin-aarch64=.../NoteSy.app.tar.gz \
 #     --notes "What changed" --push
 #
 # --from auto-detects the host platform's updater artifacts in the Tauri bundle

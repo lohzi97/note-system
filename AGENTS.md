@@ -1,9 +1,14 @@
 # AGENTS.md — operating manual for AI agents
 
-This repository is `/home/lohzi/Projects/note-system`. Read this file before editing anything.
+This repository is `/home/lohzi/Projects/note-system`, the home of **NoteSy** (Note + System/Sync;
+the desktop/Tauri product name, formerly "Notes"). Read this file before editing anything.
 It is the short, factual guide to what the project is, how to work in it without hurting the
 owner, and where the authoritative details live. When this file disagrees with code/config, the
 code/config wins — fix the doc in the same change.
+
+The product name is only the display name: the repository, `@notes/*` package scope, identifier
+`com.lohzi.notes`, `notes-server`/`notes-backup` images, Kubernetes namespace and
+`notes.lohzi.com` domain keep the historical `notes` name.
 
 ## 0. Non-negotiables
 
@@ -287,6 +292,8 @@ setup card, and screenshot/inspect. `PORT=8788` avoids colliding with the Playwr
 - **Desktop release:** `runbooks/release.md` — bump `tauri.conf.json`, `apps/web/package.json`,
   `apps/web/src-tauri/Cargo.toml`; `./scripts/pnpm.sh check`; signed Tauri build with
   `TAURI_SIGNING_PRIVATE_KEY=~/.android/notes/notes-updater.key` and empty password;
+  bundles are named `NoteSy_<v>_amd64.deb` / `NoteSy_<v>_amd64.AppImage` (the publish script
+  picks them by version, not by product name);
   `scripts/publish-updates.sh --version <v> --from <bundle> --out /tmp/notes-updates --dry-run`
   then `--push`; verify `https://notes.lohzi.com/updates/latest.json`. `0.1.0` cannot auto-update;
   one manual install of `>= 0.2.1` is required.

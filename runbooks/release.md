@@ -78,15 +78,15 @@ Artifacts land in `apps/web/src-tauri/target/release/bundle/` (or
 
 | File | Purpose |
 |---|---|
-| `appimage/Notes_0.2.2_amd64.AppImage` | **updater bundle** for `linux-x86_64` (also the normal AppImage) |
-| `appimage/Notes_0.2.2_amd64.AppImage.sig` | signature for the AppImage updater artifact |
-| `deb/Notes_0.2.2_amd64.deb` | updater artifact for `linux-x86_64-deb` and manual install package |
-| `deb/Notes_0.2.2_amd64.deb.sig` | signature for the `.deb` |
+| `appimage/NoteSy_0.2.2_amd64.AppImage` | **updater bundle** for `linux-x86_64` (also the normal AppImage) |
+| `appimage/NoteSy_0.2.2_amd64.AppImage.sig` | signature for the AppImage updater artifact |
+| `deb/NoteSy_0.2.2_amd64.deb` | updater artifact for `linux-x86_64-deb` and manual install package |
+| `deb/NoteSy_0.2.2_amd64.deb.sig` | signature for the `.deb` |
 
 Tauri CLI 2.13 signs the raw AppImage and `.deb` directly (it prints
 `Finished 2 updater signatures at: ...deb.sig ...AppImage.sig`). The updater plugin verifies the
 signature and installs a raw AppImage in place (older Tauri CLIs emitted a
-`Notes_0.2.2_amd64.AppImage.tar.gz` + `.sig` archive instead; `publish-updates.sh` accepts both
+`NoteSy_0.2.2_amd64.AppImage.tar.gz` + `.sig` archive instead; `publish-updates.sh` accepts both
 and prefers the `.tar.gz` when both exist). The manifest carries `linux-x86_64` (AppImage) and,
 when the signed `.deb` is staged, `linux-x86_64-deb`; the updater plugin 2.14 looks up
 `<os>-<arch>-<bundle_type>` first and falls back to `<os>-<arch>`, so AppImage and `.deb`
@@ -106,9 +106,9 @@ On a Windows machine with the C++ build tools and the same environment variables
 pnpm --filter @notes/web tauri build --bundles nsis
 ```
 
-- `target\release\bundle\nsis\Notes_0.2.2_x64-setup.exe` (the updater installer)
-- `target\release\bundle\nsis\Notes_0.2.2_x64-setup.exe.sig`
-- `target\release\bundle\msi\Notes_0.2.2_x64_en-US.msi` + `.msi.sig` (optional; published as
+- `target\release\bundle\nsis\NoteSy_0.2.2_x64-setup.exe` (the updater installer)
+- `target\release\bundle\nsis\NoteSy_0.2.2_x64-setup.exe.sig`
+- `target\release\bundle\msi\NoteSy_0.2.2_x64_en-US.msi` + `.msi.sig` (optional; published as
   `windows-x86_64-msi`)
 - Publish the NSIS `.exe` as the generic `windows-x86_64` entry; NSIS installs fall back to it.
 
@@ -120,14 +120,14 @@ On the MacBook (`bash`, same environment variables):
 pnpm --filter @notes/web tauri build
 ```
 
-- `target/release/bundle/macos/Notes.app` (the app)
-- `target/release/bundle/macos/Notes.app.tar.gz` (the updater bundle)
-- `target/release/bundle/macos/Notes.app.tar.gz.sig` (signature of the updater bundle)
+- `target/release/bundle/macos/NoteSy.app` (the app)
+- `target/release/bundle/macos/NoteSy.app.tar.gz` (the updater bundle)
+- `target/release/bundle/macos/NoteSy.app.tar.gz.sig` (signature of the updater bundle)
 - `target/release/bundle/dmg/*.dmg` (manual install)
 
 The build architecture decides the platform key: Intel (`x86_64`) -> `darwin-x86_64`, Apple
 Silicon (`aarch64`) -> `darwin-aarch64`. For a universal build
-(`tauri build --target universal-apple-darwin`), pass the same `Notes.app.tar.gz` twice with
+(`tauri build --target universal-apple-darwin`), pass the same `NoteSy.app.tar.gz` twice with
 `--artifact darwin-x86_64=...` and `--artifact darwin-aarch64=...`; the feed then lists both
 platforms with the same URL and signature.
 
@@ -155,10 +155,10 @@ scripts/publish-updates.sh \
 scripts/publish-updates.sh \
   --version 0.2.2 \
   --notes "Version history with diff and restore, wiki links with [[ autocomplete and backlinks, export vault as zip, dark-mode and touch polish" \
-  --artifact linux-x86_64=/path/Notes_0.2.2_amd64.AppImage \
-  --artifact linux-x86_64-deb=/path/Notes_0.2.2_amd64.deb \
-  --artifact windows-x86_64=/path/Notes_0.2.2_x64-setup.exe \
-  --artifact darwin-x86_64=/path/Notes.app.tar.gz \
+  --artifact linux-x86_64=/path/NoteSy_0.2.2_amd64.AppImage \
+  --artifact linux-x86_64-deb=/path/NoteSy_0.2.2_amd64.deb \
+  --artifact windows-x86_64=/path/NoteSy_0.2.2_x64-setup.exe \
+  --artifact darwin-x86_64=/path/NoteSy.app.tar.gz \
   --out /tmp/notes-updates \
   --dry-run
 ```
@@ -206,11 +206,11 @@ curl -sS https://notes.lohzi.com/updates/latest.json | head -40
 curl -sSI https://notes.lohzi.com/updates/latest.json | grep -iE 'HTTP/|content-type|cache-control'
 # expect 200, application/json; charset=utf-8, no-cache
 
-curl -sSI https://notes.lohzi.com/updates/0.2.2/Notes_0.2.2_amd64.AppImage |
+curl -sSI https://notes.lohzi.com/updates/0.2.2/NoteSy_0.2.2_amd64.AppImage |
   grep -iE 'HTTP/|content-type|cache-control|content-length'
 # expect 200, application/vnd.appimage, public, max-age=3600
 
-curl -sSI https://notes.lohzi.com/updates/0.2.2/Notes_0.2.2_amd64.deb |
+curl -sSI https://notes.lohzi.com/updates/0.2.2/NoteSy_0.2.2_amd64.deb |
   grep -iE 'HTTP/|content-type|cache-control|content-length'
 # expect 200, application/vnd.debian.binary-package, public, max-age=3600
 ```
@@ -271,10 +271,10 @@ built from the reverted code. The server rollout itself rolls back with
 ## 9. macOS caveat (unsigned builds)
 
 The Tauri updater verifies the minisign signature from `latest.json` and replaces
-`Notes.app`, so the update mechanism itself works with an unsigned build. macOS Gatekeeper is a
+`NoteSy.app`, so the update mechanism itself works with an unsigned build. macOS Gatekeeper is a
 separate layer: an app downloaded without a Developer ID signature and notarization is
 quarantined and the first launch requires right-click -> Open (or
-`xattr -dr com.apple.quarantine /Applications/Notes.app`). Fully removing that friction needs an
+`xattr -dr com.apple.quarantine /Applications/NoteSy.app`). Fully removing that friction needs an
 Apple Developer ID Application certificate plus notarization (Tauri's `APPLE_CERTIFICATE`,
 `APPLE_ID`/`APPLE_PASSWORD`/`APPLE_TEAM_ID` environment variables at build time), which requires
 the paid Apple Developer Programme. That is an owner action and is not configured in this
