@@ -160,12 +160,12 @@ setup card, and screenshot/inspect. `PORT=8788` avoids colliding with the Playwr
 ### 2.6 Tests
 
 - Unit/integration: Vitest (colocated `*.test.ts(x)` beside sources; jsdom for web). Total gate as
-  of 2026-12-20: **496 unit tests**. Re-run `./scripts/pnpm.sh check`; do not trust a stale count.
+  of 2026-12-21: **550 unit tests**. Re-run `./scripts/pnpm.sh check`; do not trust a stale count.
 - E2E: Playwright in `apps/web/e2e`, projects in `apps/web/playwright.config.ts`:
-  - `desktop` → `notes.spec.ts` (11 scenarios)
-  - `mobile` → `mobile.spec.ts` with `devices['Pixel 7']` + Chrome (14)
-  - `mobile-small` → `mobile.spec.ts` at 360×800, DSF 2, `isMobile`, `hasTouch` (14)
-  - 39 total as of 2026-12-20; `retries: 0`, `workers: 1`, `serviceWorkers: 'block'`, Chrome channel.
+  - `desktop` → `notes.spec.ts` (13 scenarios)
+  - `mobile` → `mobile.spec.ts` with `devices['Pixel 7']` + Chrome (15)
+  - `mobile-small` → `mobile.spec.ts` at 360×800, DSF 2, `isMobile`, `hasTouch` (15)
+  - 43 total as of 2026-12-21; `retries: 0`, `workers: 1`, `serviceWorkers: 'block'`, Chrome channel.
   - The config starts the production server bundle on 127.0.0.1:8787 with a per-run
     `/tmp/notes-e2e-<pid>` data dir and Vite on 127.0.0.1:5173; build `apps/server` first. Run:
     `./scripts/pnpm.sh --filter @notes/web test:e2e` (single project:
@@ -307,12 +307,15 @@ setup card, and screenshot/inspect. `PORT=8788` avoids colliding with the Playwr
 - **PWA:** <https://notes.lohzi.com> is served by the same server container from `/app/public`;
   the update feed is public at `/updates/*` (no token).
 
-## 6. Current state snapshot (2026-12-20)
+## 6. Current state snapshot (2026-12-21)
 
-- Repo: 44 commits on `origin/main`, HEAD `e327fa1`; no GitHub Actions/CI; Node 24, pnpm 11.28.5.
-- **PWA/server:** v0.3.5 deployed and live (`https://notes.lohzi.com/healthz` and `/readyz` 200);
-  history/restore, wiki links/backlinks, export, dark mode verified live. Image tags
-  `notes-server:v0.3.5` / `notes-backup:v0.3.5` in `infra/k8s/kustomization.yaml`.
+- Repo: 55 commits on local `main`; `origin/main` is at `045c28e`, so the v0.3.7 release commits
+  `2feabdb` (collapsible left sidebar), `a079478` (note templates) and `ddfcf62` (infra image
+  tags) are not pushed; no GitHub Actions/CI; Node 24, pnpm 11.28.5.
+- **PWA/server:** v0.3.7 deployed and live (`https://notes.lohzi.com/healthz` and `/readyz` 200);
+  collapsible left sidebar and note templates present in the served bundle
+  (`assets/index-wf8NOu4P.js`); history/restore, wiki links/backlinks, export, dark mode verified
+  live. Image tags `notes-server:v0.3.7` / `notes-backup:v0.3.7` in `infra/k8s/kustomization.yaml`.
 - **Desktop:** 0.2.2 signed on the feed (`/updates/latest.json` version 0.2.2; platforms
   `linux-x86_64` and `linux-x86_64-deb` today); `0.1.0` builds cannot auto-update.
 - **Android:** 0.2.2 universal debug APK built (4 ABIs); **no release-signed APK yet**; Android
@@ -326,7 +329,7 @@ setup card, and screenshot/inspect. `PORT=8788` avoids colliding with the Playwr
   NetworkPolicy default-deny + 8787 ingress + DNS/443/22 egress. Backup sidecar: 03:00
   `Asia/Kuala_Lumpur` to Hetzner Object Storage `notes-lohzi` (hel1); optional home-server SFTP
   copy, git snapshot and Healthchecks ping are unset.
-- **Tests:** last gate 496 unit tests; 39 e2e (desktop 11, mobile 14, mobile-small 14). Re-run
+- **Tests:** last gate 550 unit tests; 43 e2e (desktop 13, mobile 15, mobile-small 15). Re-run
   `./scripts/pnpm.sh check` and the e2e command before relying on these numbers.
 - **Other facts:** `notes-env` is outside `kubectl apply -k`; `notes-data` is single-mount, so
   backup must stay a sidecar; no weekly PVC snapshot, no scheduled purge, no ingress rate
