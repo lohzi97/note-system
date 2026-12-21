@@ -23,6 +23,7 @@ export { buildFolderTree, trashedNotes, visibleNotes } from './tree';
 export type { FolderNode, NoteFilterOptions } from './tree';
 export {
   COLLAPSED_STORAGE_KEY,
+  LEFT_SIDEBAR_STORAGE_KEY,
   NotesStoreContext,
   SELECTION_STORAGE_KEY,
   VIEW_MODE_STORAGE_KEY,

@@ -218,6 +218,7 @@ test('1. the list fills the viewport with 64 px rows and no desktop chrome', asy
   // Desktop-only chrome and the Settings-only theme toggle never render on the List screen.
   for (const testId of [
     'sidebar',
+    'left-sidebar-toggle',
     'status-bar',
     'theme-segment',
     'settings-view',

@@ -16,6 +16,7 @@ import { DexieNoteStore } from './storage/dexie-store';
 import { defaultServerUrl, useSettingsStore } from './settings/settings-store';
 import { useAssetsStore } from './assets/asset-store';
 import { randomUuid } from './notes/ids';
+import { LEFT_SIDEBAR_STORAGE_KEY } from './notes';
 import { useUpdaterStore } from './tauri/updater';
 
 vi.mock('./editor/MarkdownEditor', () => ({
@@ -915,6 +916,22 @@ describe('App', () => {
     });
     await waitFor(() => document.querySelector('[data-testid="history-dialog"]') !== null);
     await waitFor(() => document.querySelector('[data-testid="history-rev-1"]') !== null);
+    // The sidebar shortcut is ignored while a modal dialog is open.
+    const leftSidebar = container.querySelector('[data-testid="left-sidebar"]');
+    expect(leftSidebar?.hasAttribute('hidden')).toBe(false);
+    const blockedShortcut = new KeyboardEvent('keydown', {
+      key: '\\',
+      code: 'Backslash',
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(async () => {
+      window.dispatchEvent(blockedShortcut);
+      await flush();
+    });
+    expect(blockedShortcut.defaultPrevented).toBe(false);
+    expect(leftSidebar?.hasAttribute('hidden')).toBe(false);
     await act(async () => {
       document.querySelector<HTMLButtonElement>('[data-testid="history-rev-1"]')?.click();
       await flush();
@@ -943,6 +960,143 @@ describe('App', () => {
     await waitFor(() => document.querySelector('[data-testid="history-dialog"]') === null);
   });
 
+  it('collapses the left sidebar, remembers the preference and follows the keyboard shortcut', async () => {
+    await store.applyRemote(
+      makeNote({
+        id: '11111111-1111-4111-8111-111111111111',
+        path: 'notes/hello.md',
+        title: 'Hello',
+      }),
+    );
+    await render();
+    await waitFor(() => container.querySelector('[data-testid="note-workspace"]') !== null);
+
+    const leftSidebar = container.querySelector<HTMLElement>('[data-testid="left-sidebar"]');
+    if (!leftSidebar) throw new Error('missing left sidebar wrapper');
+    const toggle = (): HTMLButtonElement | null =>
+      container.querySelector<HTMLButtonElement>('[data-testid="left-sidebar-toggle"]');
+    expect(leftSidebar.hasAttribute('hidden')).toBe(false);
+    expect(leftSidebar.querySelector('[data-testid="sidebar"]')).not.toBeNull();
+    expect(leftSidebar.querySelector('[data-testid="note-list"]')).not.toBeNull();
+    expect(toggle()?.getAttribute('aria-expanded')).toBe('true');
+    expect(toggle()?.getAttribute('aria-controls')).toBe('left-sidebar');
+    expect(toggle()?.getAttribute('aria-label')).toBe('Hide left sidebar');
+
+    await act(async () => {
+      toggle()?.click();
+      await flush();
+    });
+    expect(leftSidebar.hasAttribute('hidden')).toBe(true);
+    expect(toggle()?.getAttribute('aria-expanded')).toBe('false');
+    expect(toggle()?.getAttribute('aria-label')).toBe('Show left sidebar');
+    expect(window.localStorage.getItem(LEFT_SIDEBAR_STORAGE_KEY)).toBe('true');
+
+    await act(async () => {
+      toggle()?.click();
+      await flush();
+    });
+    expect(leftSidebar.hasAttribute('hidden')).toBe(false);
+    expect(toggle()?.getAttribute('aria-expanded')).toBe('true');
+    expect(window.localStorage.getItem(LEFT_SIDEBAR_STORAGE_KEY)).toBe('false');
+
+    const shortcut = new KeyboardEvent('keydown', {
+      key: '\\',
+      code: 'Backslash',
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(async () => {
+      window.dispatchEvent(shortcut);
+      await flush();
+    });
+    expect(shortcut.defaultPrevented).toBe(true);
+    expect(leftSidebar.hasAttribute('hidden')).toBe(true);
+    expect(toggle()?.getAttribute('aria-expanded')).toBe('false');
+
+    const plain = new KeyboardEvent('keydown', {
+      key: '\\',
+      code: 'Backslash',
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(async () => {
+      window.dispatchEvent(plain);
+      await flush();
+    });
+    expect(plain.defaultPrevented).toBe(false);
+    expect(leftSidebar.hasAttribute('hidden')).toBe(true);
+  });
+
+  it('moves focus to the toggle only when collapsing from inside the sidebar', async () => {
+    await store.applyRemote(
+      makeNote({
+        id: '11111111-1111-4111-8111-111111111111',
+        path: 'notes/hello.md',
+        title: 'Hello',
+      }),
+    );
+    await render();
+    await waitFor(() => container.querySelector('[data-testid="note-workspace"]') !== null);
+
+    const leftSidebar = container.querySelector<HTMLElement>('[data-testid="left-sidebar"]');
+    const searchInput = container.querySelector<HTMLInputElement>('[data-testid="search-input"]');
+    const titleInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="note-title-input"]',
+    );
+    if (!leftSidebar || !searchInput || !titleInput) throw new Error('missing sidebar test nodes');
+    const toggle = (): HTMLButtonElement | null =>
+      container.querySelector<HTMLButtonElement>('[data-testid="left-sidebar-toggle"]');
+    const press = async (modifiers: {
+      ctrlKey?: boolean;
+      metaKey?: boolean;
+      shiftKey?: boolean;
+      altKey?: boolean;
+    }): Promise<KeyboardEvent> => {
+      const event = new KeyboardEvent('keydown', {
+        key: '\\',
+        code: 'Backslash',
+        bubbles: true,
+        cancelable: true,
+        ...modifiers,
+      });
+      await act(async () => {
+        window.dispatchEvent(event);
+        await flush();
+      });
+      return event;
+    };
+
+    searchInput.focus();
+    expect(document.activeElement).toBe(searchInput);
+    let event = await press({ ctrlKey: true });
+    expect(event.defaultPrevented).toBe(true);
+    expect(leftSidebar.hasAttribute('hidden')).toBe(true);
+    expect(document.activeElement).toBe(toggle());
+
+    titleInput.focus();
+    expect(document.activeElement).toBe(titleInput);
+    event = await press({ ctrlKey: true });
+    expect(event.defaultPrevented).toBe(true);
+    expect(leftSidebar.hasAttribute('hidden')).toBe(false);
+    expect(document.activeElement).toBe(titleInput);
+
+    event = await press({ ctrlKey: true, shiftKey: true });
+    expect(event.defaultPrevented).toBe(false);
+    expect(leftSidebar.hasAttribute('hidden')).toBe(false);
+    event = await press({ ctrlKey: true, altKey: true });
+    expect(event.defaultPrevented).toBe(false);
+    expect(leftSidebar.hasAttribute('hidden')).toBe(false);
+
+    event = await press({ metaKey: true });
+    expect(event.defaultPrevented).toBe(true);
+    expect(leftSidebar.hasAttribute('hidden')).toBe(true);
+    expect(document.activeElement).toBe(titleInput);
+    event = await press({ metaKey: true });
+    expect(event.defaultPrevented).toBe(true);
+    expect(leftSidebar.hasAttribute('hidden')).toBe(false);
+  });
+
   describe('on a phone viewport', () => {
     beforeEach(() => {
       mockMatchMedia(true);
@@ -961,6 +1115,7 @@ describe('App', () => {
       await render();
       await waitFor(() => container.querySelector('[data-testid="mobile-list"]') !== null);
       expect(container.querySelector('[data-testid="sidebar"]')).toBeNull();
+      expect(container.querySelector('[data-testid="left-sidebar-toggle"]')).toBeNull();
       expect(container.querySelector('[data-testid="status-bar"]')).toBeNull();
       expect(container.querySelector('[data-testid="note-workspace"]')).toBeNull();
       expect(container.querySelector('[data-testid="mobile-app-bar"]')).not.toBeNull();

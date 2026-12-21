@@ -561,6 +561,75 @@ test('11. history lists the revisions, diffs the oldest and restores it at a new
   await expect(dialog).toHaveCount(0);
 });
 
+test('12. the left sidebar collapses, remembers the state and gives its width to the editor', async ({
+  browser,
+}) => {
+  const { page } = await openDevice(browser);
+  await connect(page);
+  await selectNote(page, FIXTURE_PATHS.welcome);
+
+  const sidebar = page.getByTestId('sidebar');
+  const noteList = page.getByTestId('note-list');
+  const workspace = page.getByTestId('note-workspace');
+  await expect(sidebar).toBeVisible();
+  await expect(noteList).toBeVisible();
+  await expect(workspace).toBeVisible();
+  const noteId = await workspace.getAttribute('data-note-id');
+  expect(noteId).toBeTruthy();
+
+  const sidebarBox = await sidebar.boundingBox();
+  const listBox = await noteList.boundingBox();
+  const workspaceBox = await workspace.boundingBox();
+  if (!sidebarBox || !listBox || !workspaceBox) throw new Error('missing pane bounding boxes');
+
+  const toggle = page.getByTestId('left-sidebar-toggle');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(toggle).toHaveAttribute('aria-label', 'Hide left sidebar');
+  const editorNode = await editorContent(page).elementHandle();
+  if (!editorNode) throw new Error('missing editor content element');
+  await toggle.click();
+
+  await expect(sidebar).toBeHidden();
+  await expect(noteList).toBeHidden();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(toggle).toHaveAttribute('aria-label', 'Show left sidebar');
+  await expect.poll(() => editorNode.evaluate((element) => element.isConnected)).toBe(true);
+  const collapsedWorkspaceBox = await workspace.boundingBox();
+  if (!collapsedWorkspaceBox) throw new Error('missing collapsed workspace box');
+  expect(
+    Math.abs(collapsedWorkspaceBox.width - (workspaceBox.width + sidebarBox.width + listBox.width)),
+  ).toBeLessThanOrEqual(1);
+  await expect(workspace).toHaveAttribute('data-note-id', noteId ?? '');
+  await expect(page.getByTestId('editor-pane')).toBeVisible();
+  expect(
+    await page.evaluate(() => window.localStorage.getItem('note-system.left-sidebar-collapsed')),
+  ).toBe('true');
+
+  // Re-expanding with the shortcut reuses the same editor DOM node (no remount).
+  await page.keyboard.press('Control+Backslash');
+  await expect(sidebar).toBeVisible();
+  await expect(noteList).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect.poll(() => editorNode.evaluate((element) => element.isConnected)).toBe(true);
+
+  await page.keyboard.press('Control+Backslash');
+  await expect(sidebar).toBeHidden();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+
+  await page.reload();
+  await expect(page.getByTestId('status-bar')).toHaveAttribute('data-status', 'live', {
+    timeout: 20_000,
+  });
+  await expect(sidebar).toBeHidden();
+  await expect(noteList).toBeHidden();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+
+  await page.keyboard.press('Control+Backslash');
+  await expect(sidebar).toBeVisible();
+  await expect(noteList).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+});
+
 // Scenario 11 (WebSocket reconnect after a server restart) is intentionally skipped: Playwright's
 // webServer plugin owns the server process and exposes no handle to stop/restart it mid-run.
 // Reconnect after the browser going offline is covered by scenarios 5 and 6.

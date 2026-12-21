@@ -2,6 +2,11 @@
 
 Status: **implemented** (commits `c75a683`…`3c7a3b3`, deployed as PWA v0.3.4; later polish in v0.3.5). v1 was synthesised 2026-12-19 from three independent reviews (IA/navigation, touch ergonomics, visual design) of the first Android build. Binding for the mobile implementation; the desktop layout (≥ 768px) must stay pixel-identical.
 
+> **2026-12-21:** the pixel-identical desktop invariant applies to the mobile work. A later
+> desktop-only feature — the collapsible left sidebar — intentionally changes the desktop tree:
+> `App.tsx` wraps `Sidebar` + `NoteList` in `#left-sidebar` and the workspace header gains
+> `left-sidebar-toggle`.
+
 ## 0. Why
 
 Measured on the first build at 360×800 / 390×844: **406–431 px (51 %) of permanent chrome** before the first line of a note; the 160 px note strip shows 2 of 153 rows; **every control is 20–32 px** (floor is 44); no navigation stack (system back exits the app); the editor autofocuses and raises the keyboard on every note tap; Split stacks two 50 px scrollers; the 15-button toolbar fires commands on `pointerdown` (scroll-start formats text); there are zero `active:` states; the Android WebView ignores IME insets; light meta text is 2.6:1; dark borders vanish on OLED.
@@ -136,6 +141,9 @@ Keep every existing `data-testid`; new ones: `mobile-app-bar`, `mobile-list`, `m
 10. Browse is full-screen; choosing a folder returns to List in that scope; Trash lists only trashed notes with Restore; Settings only reachable from Browse; theme set only in Settings via a 44 px segmented control.
 11. Contrast: body/meta ≥ 4.5:1 in both themes; split/divider lines ≥ 3:1; `<meta name="theme-color">` present for both schemes.
 12. Desktop (≥ 768 px): DOM/classes of sidebar, list, workspace, settings unchanged; all existing unit tests and the desktop e2e suite (`notes.spec.ts`) stay green.
+
+> 2026-12-21: criterion 12 scopes the mobile work; the collapsible left sidebar (`#left-sidebar`
+> wrapper + workspace-header toggle, `Ctrl/Cmd+\`) is a deliberate later desktop-only change.
 
 ## 7. Out of scope (v1)
 

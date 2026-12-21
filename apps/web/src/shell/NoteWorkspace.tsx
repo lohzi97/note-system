@@ -25,6 +25,7 @@ import {
 } from '../notes';
 import { MarkdownPreview } from '../preview/MarkdownPreview';
 import { useAppContext } from '../state';
+import { LeftSidebarToggle } from './LeftSidebarToggle';
 import { SplitPane } from './SplitPane';
 import { useNoteActions } from './use-note-actions';
 
@@ -308,8 +309,11 @@ export function NoteWorkspace() {
     return (
       <section
         data-testid="empty-note"
-        className="flex min-h-0 min-w-0 flex-1 items-center justify-center bg-pane p-8 text-center text-sm text-fg-muted"
+        className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center bg-pane p-8 text-center text-sm text-fg-muted"
       >
+        <div className="absolute left-4 top-2">
+          <LeftSidebarToggle />
+        </div>
         Select a note or create one with “+ New note”.
       </section>
     );
@@ -334,6 +338,7 @@ export function NoteWorkspace() {
       className="flex min-h-0 min-w-0 flex-1 flex-col bg-pane"
     >
       <header className="flex shrink-0 flex-wrap items-start gap-x-3 gap-y-2 border-b border-line px-4 py-2">
+        <LeftSidebarToggle />
         <div className="flex min-w-0 flex-1 flex-col">
           {trashed ? (
             <h2 className="truncate text-lg font-semibold text-fg" data-testid="note-title">

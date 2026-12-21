@@ -20,6 +20,7 @@ export function App() {
   const view = useNotesStore((state) => state.view);
   const summaries = useNotesStore((state) => state.summaries);
   const ready = useNotesStore((state) => state.ready);
+  const leftSidebarCollapsed = useNotesStore((state) => state.leftSidebarCollapsed);
   const isMobile = useIsMobile();
 
   useEffect(() => startUpdateChecker(), []);
@@ -75,8 +76,15 @@ export function App() {
       <OfflineBanner />
       <ConflictBanners />
       <div className="flex min-h-0 flex-1">
-        <Sidebar />
-        <NoteList />
+        <div
+          id="left-sidebar"
+          data-testid="left-sidebar"
+          className="flex min-h-0 shrink-0"
+          hidden={leftSidebarCollapsed}
+        >
+          <Sidebar />
+          <NoteList />
+        </div>
         <NoteWorkspace />
       </div>
       <StatusBar />

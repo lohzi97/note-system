@@ -15,6 +15,7 @@ export type MobileScope = { kind: 'all' } | { kind: 'trash' } | { kind: 'folder'
 export const SELECTION_STORAGE_KEY = 'note-system.selected-note';
 export const VIEW_MODE_STORAGE_KEY = 'note-system.view-mode';
 export const COLLAPSED_STORAGE_KEY = 'note-system.collapsed-folders';
+export const LEFT_SIDEBAR_STORAGE_KEY = 'note-system.left-sidebar-collapsed';
 
 export interface ConflictBanner {
   key: string;
@@ -47,6 +48,7 @@ export interface NotesState {
   selectedNote: Note | null;
   view: StoreView;
   viewMode: ViewMode;
+  leftSidebarCollapsed: boolean;
   currentFolder: string;
   searchQuery: string;
   searchIds: string[] | null;
@@ -67,6 +69,7 @@ export interface NotesState {
   select(id: string | null): Promise<void>;
   setView(view: StoreView): void;
   setViewMode(mode: ViewMode): void;
+  toggleLeftSidebar(): void;
   setCurrentFolder(folder: string): void;
   setSearchQuery(query: string): void;
   toggleFolder(path: string): void;
@@ -125,6 +128,10 @@ function readCollapsed(): Record<string, boolean> {
 function readViewMode(): ViewMode {
   const stored = readStorage(VIEW_MODE_STORAGE_KEY);
   return stored === 'edit' || stored === 'split' || stored === 'preview' ? stored : 'split';
+}
+
+function readLeftSidebarCollapsed(): boolean {
+  return readStorage(LEFT_SIDEBAR_STORAGE_KEY) === 'true';
 }
 
 function summaryOf(note: Note): NoteSummary {
@@ -270,6 +277,7 @@ export function createNotesStore(deps: NotesStoreDeps): NotesStoreApi {
       selectedNote: null,
       view: 'notes',
       viewMode: readViewMode(),
+      leftSidebarCollapsed: readLeftSidebarCollapsed(),
       currentFolder: '',
       searchQuery: '',
       searchIds: null,
@@ -321,6 +329,12 @@ export function createNotesStore(deps: NotesStoreDeps): NotesStoreApi {
       setViewMode(mode: ViewMode): void {
         writeStorage(VIEW_MODE_STORAGE_KEY, mode);
         set({ viewMode: mode });
+      },
+
+      toggleLeftSidebar(): void {
+        const next = !get().leftSidebarCollapsed;
+        writeStorage(LEFT_SIDEBAR_STORAGE_KEY, String(next));
+        set({ leftSidebarCollapsed: next });
       },
 
       setCurrentFolder(folder: string): void {
