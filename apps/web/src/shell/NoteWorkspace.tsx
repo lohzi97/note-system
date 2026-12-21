@@ -13,11 +13,14 @@ import {
   composeDocument,
   deriveTitle,
   dirname,
+  isDefaultTemplate,
+  isTemplatePath,
   joinVaultPath,
   notePathError,
   parseDocument,
   sanitizeName,
   stem,
+  templateOwner,
   useNotesStore,
   useNotesStoreApi,
   withMarkdownExtension,
@@ -27,6 +30,7 @@ import { MarkdownPreview } from '../preview/MarkdownPreview';
 import { useAppContext } from '../state';
 import { LeftSidebarToggle } from './LeftSidebarToggle';
 import { SplitPane } from './SplitPane';
+import { TemplatePicker } from './TemplatePicker';
 import { useNoteActions } from './use-note-actions';
 
 const MODES: ReadonlyArray<{ id: ViewMode; label: string }> = [
@@ -87,7 +91,7 @@ function HistoryIcon() {
 export function NoteWorkspace() {
   const { engine, assets } = useAppContext();
   const notes = useNotesStoreApi();
-  const { createNote, deleteNote, restoreNote } = useNoteActions();
+  const { createNote, deleteNote, restoreNote, setTemplateDefault } = useNoteActions();
   const selectedNote = useNotesStore((state) => state.selectedNote);
   const selectedId = useNotesStore((state) => state.selectedId);
   const viewMode = useNotesStore((state) => state.viewMode);
@@ -103,6 +107,9 @@ export function NoteWorkspace() {
   const parsed = useMemo(() => parseDocument(content), [content]);
   const currentStem = useMemo(() => stem(notePath), [notePath]);
   const folderPath = useMemo(() => dirname(notePath), [notePath]);
+  const noteIsTemplate = isTemplatePath(notePath);
+  const templateIsDefault = selectedNote !== null && isDefaultTemplate(selectedNote.content);
+  const templateOwnerLabel = templateOwner(notePath) || 'this folder';
 
   const [titleDraft, setTitleDraft] = useState('');
   const [renameError, setRenameError] = useState<string | null>(null);
@@ -345,26 +352,36 @@ export function NoteWorkspace() {
               {selectedNote.title}
             </h2>
           ) : (
-            <input
-              type="text"
-              data-testid="note-title-input"
-              aria-label="Note title"
-              value={titleDraft}
-              disabled={!engine}
-              spellCheck={false}
-              onChange={(event) => setTitleDraft(event.target.value)}
-              onBlur={() => void commitRename()}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') {
-                  event.preventDefault();
-                  event.currentTarget.blur();
-                } else if (event.key === 'Escape') {
-                  setTitleDraft(currentStem);
-                  setRenameError(null);
-                }
-              }}
-              className="w-full max-w-md truncate rounded border border-transparent px-1 py-0.5 text-lg font-semibold text-fg hover:border-line focus:border-accent focus:outline-none disabled:opacity-70"
-            />
+            <div className="flex min-w-0 items-center gap-2">
+              <input
+                type="text"
+                data-testid="note-title-input"
+                aria-label="Note title"
+                value={titleDraft}
+                disabled={!engine}
+                spellCheck={false}
+                onChange={(event) => setTitleDraft(event.target.value)}
+                onBlur={() => void commitRename()}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    event.currentTarget.blur();
+                  } else if (event.key === 'Escape') {
+                    setTitleDraft(currentStem);
+                    setRenameError(null);
+                  }
+                }}
+                className="w-full min-w-0 max-w-md truncate rounded border border-transparent px-1 py-0.5 text-lg font-semibold text-fg hover:border-line focus:border-accent focus:outline-none disabled:opacity-70"
+              />
+              {noteIsTemplate && (
+                <span
+                  data-testid="template-badge"
+                  className="shrink-0 rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] leading-none font-medium text-accent-text"
+                >
+                  Template
+                </span>
+              )}
+            </div>
           )}
           <nav
             aria-label="Breadcrumb"
@@ -410,6 +427,27 @@ export function NoteWorkspace() {
             </button>
           ) : (
             <>
+              {noteIsTemplate && (
+                <button
+                  type="button"
+                  data-testid="template-default-toggle"
+                  aria-pressed={templateIsDefault}
+                  title={
+                    templateIsDefault
+                      ? `New notes in ${templateOwnerLabel} no longer start with this template`
+                      : `New notes in ${templateOwnerLabel} start with this template`
+                  }
+                  disabled={!engine}
+                  onClick={() => void setTemplateDefault(selectedNote.id, !templateIsDefault)}
+                  className={`rounded-lg border border-line px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-50 ${
+                    templateIsDefault
+                      ? 'bg-raised text-fg shadow-sm'
+                      : 'bg-control text-fg-secondary hover:bg-hover hover:text-fg'
+                  }`}
+                >
+                  Default template
+                </button>
+              )}
               <button
                 type="button"
                 data-testid="history-open"
@@ -462,6 +500,10 @@ export function NoteWorkspace() {
             </div>
           )}
         </div>
+      )}
+
+      {!trashed && !noteIsTemplate && parsed.body.trim() === '' && (
+        <TemplatePicker folder={folderPath} />
       )}
 
       {trashed ? (

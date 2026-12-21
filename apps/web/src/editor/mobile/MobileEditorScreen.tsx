@@ -8,13 +8,17 @@ import {
   basename,
   buildFolderTree,
   composeDocument,
+  defaultTemplateFor,
   deriveTitle,
   dirname,
+  isDefaultTemplate,
+  isTemplatePath,
   joinVaultPath,
   notePathError,
   parseDocument,
   sanitizeName,
   stem,
+  templatesForFolder,
   useNotesStore,
   useNotesStoreApi,
   withMarkdownExtension,
@@ -37,7 +41,7 @@ export interface MobileEditorScreenProps {
   focusTitleOnMount?: boolean;
 }
 
-type Sheet = 'overflow' | 'move' | 'properties' | 'delete' | null;
+type Sheet = 'overflow' | 'move' | 'properties' | 'delete' | 'templates' | null;
 
 interface FolderOption {
   path: string;
@@ -100,11 +104,13 @@ export function MobileEditorScreen({
   focusTitleOnMount = false,
 }: MobileEditorScreenProps) {
   const { engine, assets } = useAppContext();
-  const { createNote, restoreNote } = useNoteActions();
+  const { applyTemplate, createNote, createTemplate, restoreNote, setTemplateDefault } =
+    useNoteActions();
   const notes = useNotesStoreApi();
   const selectedNote = useNotesStore((state) => state.selectedNote);
   const selectedId = useNotesStore((state) => state.selectedId);
   const summaries = useNotesStore((state) => state.summaries);
+  const templateDefaults = useNotesStore((state) => state.templateDefaults);
   const syncStatus = useNotesStore((state) => state.sync.status);
   const assetVersion = useAssetsStore((state) => state.version);
   const wikiTargets = useWikiTargets();
@@ -140,13 +146,16 @@ export function MobileEditorScreen({
 
   // Keep the store's selection on the note being edited. The guard makes this a no-op when
   // the shell already selected the note, and stops retries when the id does not resolve.
+  // While the shell's selection differs from `activeId` the prop effect above is following it
+  // (for example a newly created template), so re-selecting `activeId` here would fight it.
   useEffect(() => {
+    if (noteId !== activeId) return;
     if (selectedNote?.id === activeId) return;
     if (selectedId === activeId) return;
     if (requestedIdRef.current === activeId && selectedId === null) return;
     requestedIdRef.current = activeId;
     void notes.getState().select(activeId);
-  }, [activeId, notes, selectedId, selectedNote?.id]);
+  }, [activeId, noteId, notes, selectedId, selectedNote?.id]);
 
   const content = note?.content ?? '';
   const parsed = useMemo(() => parseDocument(content), [content]);
@@ -155,6 +164,16 @@ export function MobileEditorScreen({
   const folderPath = useMemo(() => (notePath === '' ? '' : dirname(notePath)), [notePath]);
   const trashed = note !== null && note.deletedAt !== null;
   const titleDraft = titleDraftInput ?? currentStem;
+  const noteIsTemplate = isTemplatePath(notePath);
+  const templateIsDefault = note !== null && isDefaultTemplate(note.content);
+  const templates = useMemo(
+    () => templatesForFolder(summaries, folderPath),
+    [summaries, folderPath],
+  );
+  const defaultTemplate = useMemo(
+    () => defaultTemplateFor(summaries, templateDefaults, folderPath),
+    [summaries, templateDefaults, folderPath],
+  );
 
   useEffect(() => {
     if (!editingTitle) return;
@@ -357,6 +376,21 @@ export function MobileEditorScreen({
   const openHistory = useCallback(() => {
     void closeSheet().then(() => setHistoryOpen(true));
   }, [closeSheet]);
+
+  const applyTemplateFromSheet = useCallback(
+    (templateId: string) => {
+      const current = notes.getState().selectedNote;
+      void closeSheet();
+      if (!current || current.id !== activeId || current.deletedAt !== null) return;
+      void applyTemplate(current.id, templateId);
+    },
+    [activeId, applyTemplate, closeSheet, notes],
+  );
+
+  const createTemplateFromSheet = useCallback(() => {
+    void closeSheet();
+    void createTemplate(folderPath);
+  }, [closeSheet, createTemplate, folderPath]);
 
   const openBacklink = useCallback(
     (vaultPath: string) => {
@@ -714,12 +748,60 @@ export function MobileEditorScreen({
           onSelect={() => openSheet('properties')}
         />
         <SheetRow testId="sheet-overflow-history" label="History" onSelect={openHistory} />
+        {note !== null && !trashed && !noteIsTemplate && parsed.body.trim() === '' && (
+          <SheetRow
+            testId="sheet-overflow-template"
+            label="Apply template…"
+            onSelect={() => openSheet('templates')}
+          />
+        )}
+        {note !== null && !trashed && noteIsTemplate && (
+          <SheetRow
+            testId="sheet-overflow-default"
+            label="Default template"
+            pressed={templateIsDefault}
+            // Toggling keeps the sheet open so the check mark and aria-pressed update in place.
+            onSelect={() => void setTemplateDefault(note.id, !templateIsDefault)}
+          />
+        )}
         <div aria-hidden="true" className="mx-4 my-1 h-px bg-line" />
         <SheetRow
           testId="sheet-overflow-delete"
           label="Delete"
           danger
           onSelect={() => openSheet('delete')}
+        />
+      </BottomSheet>
+
+      <BottomSheet
+        open={sheet === 'templates'}
+        title="Templates"
+        testId="sheet-templates"
+        onClose={() => void closeSheet()}
+      >
+        {templates.length === 0 ? (
+          <div
+            data-testid="sheet-templates-empty"
+            className="flex h-14 items-center px-4 text-[15px] leading-5 text-fg-muted"
+          >
+            No templates for this folder yet.
+          </div>
+        ) : (
+          templates.map((template) => (
+            <SheetRow
+              key={template.id}
+              testId="sheet-template"
+              dataAttrs={{ 'data-template-id': template.id }}
+              label={template.title}
+              detail={defaultTemplate?.id === template.id ? 'Default' : undefined}
+              onSelect={() => applyTemplateFromSheet(template.id)}
+            />
+          ))
+        )}
+        <SheetRow
+          testId="sheet-templates-new"
+          label="New template"
+          onSelect={createTemplateFromSheet}
         />
       </BottomSheet>
 

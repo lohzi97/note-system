@@ -1,6 +1,7 @@
 import MiniSearch from 'minisearch';
 import type { Note } from '@notes/protocol';
 import { parseDocument } from '../notes/frontmatter';
+import { isTemplatePath } from '../notes/templates';
 
 interface SearchDocument {
   id: string;
@@ -29,6 +30,10 @@ export class NoteSearchIndex {
 
   /** Adds or replaces a single document (cheap no-op when nothing changed). */
   update(id: string, title: string, body: string, path: string): void {
+    if (isTemplatePath(path)) {
+      this.remove(id);
+      return;
+    }
     const existing = this.#docs.get(id);
     if (existing && existing.title === title && existing.body === body && existing.path === path) {
       return;
@@ -53,6 +58,10 @@ export class NoteSearchIndex {
     for (const note of notes) {
       seen.add(note.id);
       if (note.deletedAt !== null) {
+        this.remove(note.id);
+        continue;
+      }
+      if (isTemplatePath(note.path)) {
         this.remove(note.id);
         continue;
       }

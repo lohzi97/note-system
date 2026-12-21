@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import { E2E_TOKEN } from './constants';
 import { FIXTURE_PATHS } from './fixture-vault';
 import {
@@ -628,6 +628,99 @@ test('12. the left sidebar collapses, remembers the state and gives its width to
   await expect(sidebar).toBeVisible();
   await expect(noteList).toBeVisible();
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+});
+
+test('13. templates fill new notes and empty notes offer them', async ({ browser }) => {
+  const { page } = await openDevice(browser);
+  await connect(page);
+
+  const folderRow = (folder: string): Locator =>
+    page.locator(`[data-testid="folder-row"][data-folder="${folder}"]`);
+  const workspace = page.getByTestId('note-workspace');
+  const waitForWorkspaceSwitch = async (previousId: string): Promise<string> => {
+    let observed: string | null = null;
+    await expect
+      .poll(async () => {
+        if ((await workspace.count()) === 0) return previousId;
+        observed = await workspace.getAttribute('data-note-id');
+        return observed ?? previousId;
+      })
+      .not.toBe(previousId);
+    expect(observed).toBeTruthy();
+    return observed ?? '';
+  };
+  const waitForNewNote = async (): Promise<string> => {
+    const previousId =
+      (await workspace.count()) === 0 ? '' : ((await workspace.getAttribute('data-note-id')) ?? '');
+    await page.getByTestId('new-note-button').click();
+    const id = await waitForWorkspaceSwitch(previousId);
+    await expect(page.getByTestId('note-title-input')).toHaveValue(/^Untitled/);
+    return id;
+  };
+
+  await folderRow('Projects').click();
+  await expect(folderRow('Projects')).toHaveAttribute('aria-pressed', 'true');
+
+  const firstId = await waitForNewNote();
+  // A previous run may already have a Projects default that filled the new note; empty it so
+  // the template picker offers "+ New template".
+  const editor = editorContent(page);
+  await editor.click();
+  await page.keyboard.press('Control+A');
+  await page.keyboard.press('Delete');
+  const picker = page.getByTestId('template-picker');
+  await expect(picker).toBeVisible();
+  await expect(picker.getByTestId('template-new')).toBeVisible();
+
+  await picker.getByTestId('template-new').click();
+  await expect(page.getByTestId('template-badge')).toBeVisible();
+  const templateId = await waitForWorkspaceSwitch(firstId);
+  await expect(page.getByTestId('note-title-input')).toHaveValue(/^Untitled/);
+  await expect(folderRow('Projects/_templates')).toBeVisible();
+  const templateItem = noteItemById(page, templateId);
+  await expect(templateItem).toBeVisible();
+
+  const templateEditor = editorContent(page);
+  await templateEditor.click();
+  await page.keyboard.type('TEMPLATE-BODY-13');
+  await expect(templateEditor).toContainText('TEMPLATE-BODY-13');
+
+  const defaultToggle = page.getByTestId('template-default-toggle');
+  await expect(defaultToggle).toHaveAttribute('aria-pressed', 'false');
+  await defaultToggle.click();
+  await expect(defaultToggle).toHaveAttribute('aria-pressed', 'true');
+
+  await folderRow('Projects').click();
+  await expect(folderRow('Projects')).toHaveAttribute('aria-pressed', 'true');
+  await waitForNewNote();
+  await expect(page.getByTestId('template-picker')).toHaveCount(0);
+  await expect(editorContent(page)).toContainText('TEMPLATE-BODY-13');
+  await expect(noteItemById(page, templateId)).toHaveCount(0);
+
+  await folderRow('Projects/_templates').click();
+  await expect(templateItem).toBeVisible();
+  await templateItem.getByTestId('note-item-select').click();
+  await expect(workspace).toHaveAttribute('data-note-id', templateId);
+  await expect(page.getByTestId('note-title-input')).toHaveValue(/^Untitled/);
+  const templateToggle = page.getByTestId('template-default-toggle');
+  await expect(templateToggle).toHaveAttribute('aria-pressed', 'true');
+  await templateToggle.click();
+  await expect(templateToggle).toHaveAttribute('aria-pressed', 'false');
+
+  await folderRow('Projects').click();
+  await expect(folderRow('Projects')).toHaveAttribute('aria-pressed', 'true');
+  await waitForNewNote();
+  await expect(editorContent(page)).not.toContainText('TEMPLATE-BODY-13');
+  const emptyPicker = page.getByTestId('template-picker');
+  await expect(emptyPicker).toBeVisible();
+  const option = emptyPicker.locator(
+    `[data-testid="template-option"][data-template-id="${templateId}"]`,
+  );
+  await expect(option).toHaveCount(1);
+  await expect(option).toContainText('Untitled');
+  await option.click();
+  await expect(editorContent(page)).toContainText('TEMPLATE-BODY-13');
+  await expect(page.getByTestId('template-picker')).toHaveCount(0);
 });
 
 // Scenario 11 (WebSocket reconnect after a server restart) is intentionally skipped: Playwright's

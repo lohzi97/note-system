@@ -5,7 +5,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAssetsStore } from '../../assets';
-import type { NotesBackend } from '../../notes';
+import { useNotesStore, useNotesStoreApi, type NotesBackend } from '../../notes';
 import type { AppAssetService, AppEngine, AppServices } from '../../state';
 import { SyncProvider } from '../../state/SyncProvider';
 import { stubRangeLayout } from '../jsdom-range';
@@ -561,6 +561,35 @@ describe('MobileEditorScreen', () => {
     expect(edit?.title).toBe('Third');
     expect(edit?.content).toContain('title: Third');
     expect(edit?.content).toContain('# Notes\n\nBody text\nMore');
+  });
+
+  it('keeps the store selection on a new note when the noteId prop follows it', async () => {
+    const captured: { notes: ReturnType<typeof useNotesStoreApi> | null } = { notes: null };
+    function Harness() {
+      captured.notes = useNotesStoreApi();
+      const selectedId = useNotesStore((state) => state.selectedId);
+      return <MobileEditorScreen noteId={selectedId ?? NOTE_ID} onBack={() => {}} />;
+    }
+    const services: AppServices = { store, engine, assets: fakeAssets, configured: true };
+    await act(async () => {
+      root.render(
+        <SyncProvider services={services}>
+          <Harness />
+        </SyncProvider>,
+      );
+      await flush();
+    });
+    await waitForEditor();
+    await waitFor(() => captured.notes !== null);
+    expect(captured.notes?.getState().selectedId).toBe(NOTE_ID);
+
+    await act(async () => {
+      await captured.notes?.getState().select(OTHER_ID);
+      await flush();
+    });
+    await waitFor(() => captured.notes?.getState().selectedId === OTHER_ID);
+    expect(captured.notes?.getState().selectedId).toBe(OTHER_ID);
+    expect($('mobile-editor')?.getAttribute('data-note-id')).toBe(OTHER_ID);
   });
 
   it('opens History from the overflow sheet and restores a revision through engine.edit', async () => {

@@ -1,5 +1,6 @@
 import type { NoteSummary } from '@notes/protocol';
 import { dirname } from './paths';
+import { TEMPLATES_DIR, isTemplatePath } from './templates';
 
 export interface FolderNode {
   path: string;
@@ -16,7 +17,11 @@ interface MutableFolder {
   folders: Map<string, MutableFolder>;
 }
 
-/** Builds the folder tree implied by note paths, counting active notes in each subtree. */
+/**
+ * Builds the folder tree implied by note paths, counting active notes in each subtree. Template
+ * notes are only counted on their `_templates` folder node and the nodes below it, so the owner
+ * folder and its ancestors do not include them in their counts.
+ */
 export function buildFolderTree(summaries: NoteSummary[]): FolderNode[] {
   const roots = new Map<string, MutableFolder>();
   for (const summary of summaries) {
@@ -25,6 +30,7 @@ export function buildFolderTree(summaries: NoteSummary[]): FolderNode[] {
     if (folder === '') continue;
     let level = roots;
     let currentPath = '';
+    let counting = !isTemplatePath(summary.path);
     for (const segment of folder.split('/')) {
       currentPath = currentPath === '' ? segment : `${currentPath}/${segment}`;
       let node = level.get(segment);
@@ -32,7 +38,8 @@ export function buildFolderTree(summaries: NoteSummary[]): FolderNode[] {
         node = { path: currentPath, name: segment, count: 0, folders: new Map() };
         level.set(segment, node);
       }
-      node.count += 1;
+      if (segment === TEMPLATES_DIR) counting = true;
+      if (counting) node.count += 1;
       level = node.folders;
     }
   }
@@ -55,9 +62,15 @@ export interface NoteFilterOptions {
   searchIds: string[] | null;
 }
 
-/** Active notes for the notes view, filtered by folder or search and sorted for display. */
+/**
+ * Active notes for the notes view, filtered by folder or search and sorted for display.
+ * Template notes stay hidden unless the selected folder is itself inside a `_templates` folder.
+ */
 export function visibleNotes(summaries: NoteSummary[], options: NoteFilterOptions): NoteSummary[] {
-  const active = summaries.filter((note) => note.deletedAt === null);
+  const showTemplates = isTemplatePath(options.folder);
+  const active = summaries.filter(
+    (note) => note.deletedAt === null && (showTemplates || !isTemplatePath(note.path)),
+  );
   if (options.searchIds !== null) {
     const byId = new Map(active.map((note) => [note.id, note]));
     return options.searchIds

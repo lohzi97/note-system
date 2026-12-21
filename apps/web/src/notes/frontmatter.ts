@@ -56,16 +56,18 @@ export function composeDocument(frontmatter: Record<string, unknown>, body: stri
 }
 
 /**
- * A fresh note document: id, title from the filename, created/updated timestamps. Pass the same
- * `id` that is given to `engine.create` so the frontmatter id matches the note id.
+ * A fresh note document: id, title from the filename, created/updated timestamps and an optional
+ * initial markdown body (used to seed a note from a template). Pass the same `id` that is given
+ * to `engine.create` so the frontmatter id matches the note id.
  */
 export function newNoteDocument(
   path: string,
   now: Date = new Date(),
   id: string = randomUuid(),
+  body = '',
 ): string {
   const stamp = now.toISOString();
-  return composeDocument({ id, title: stem(path), created: stamp, updated: stamp }, '');
+  return composeDocument({ id, title: stem(path), created: stamp, updated: stamp }, body);
 }
 
 function firstHeading(body: string): string | undefined {

@@ -1,5 +1,5 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { buildFolderTree, useNotesStore, useNotesStoreApi } from '../notes';
+import { buildFolderTree, isTemplatePath, useNotesStore, useNotesStoreApi } from '../notes';
 import { useAppContext } from '../state';
 import { ThemeToggle } from '../theme';
 import { FolderTree } from './FolderTree';
@@ -18,7 +18,9 @@ export function Sidebar() {
 
   const folders = useMemo(() => buildFolderTree(summaries), [summaries]);
   const activeCount = useMemo(
-    () => summaries.filter((summary) => summary.deletedAt === null).length,
+    () =>
+      summaries.filter((summary) => summary.deletedAt === null && !isTemplatePath(summary.path))
+        .length,
     [summaries],
   );
   const trashCount = useMemo(

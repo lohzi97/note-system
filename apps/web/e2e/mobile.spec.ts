@@ -4,6 +4,7 @@ import {
   closeDevices,
   connect,
   connectMobile,
+  editorContent,
   openDevice,
   openMobileDevice,
   restBootstrap,
@@ -32,6 +33,21 @@ async function waitForList(page: Page): Promise<void> {
   await expect(page.getByTestId('mobile-settings')).toHaveCount(0);
   await expect(page.getByTestId('mobile-list')).toBeVisible();
   await expect(page.getByTestId('mobile-list')).not.toHaveAttribute('inert', /.*/);
+}
+
+/** Waits until the desktop workspace switches to a note other than `previousId`. */
+async function waitForWorkspaceNote(page: Page, previousId: string): Promise<string> {
+  const workspace = page.getByTestId('note-workspace');
+  let observed: string | null = null;
+  await expect
+    .poll(async () => {
+      if ((await workspace.count()) === 0) return previousId;
+      observed = await workspace.getAttribute('data-note-id');
+      return observed ?? previousId;
+    })
+    .not.toBe(previousId);
+  expect(observed).toBeTruthy();
+  return observed ?? '';
 }
 
 /** Creates a note from the list FAB, then returns to the list. Returns the new note id. */
@@ -942,4 +958,105 @@ test('14. overflow → History opens the history sheet and Back closes it', asyn
   await expect(page.getByTestId('history-dialog')).toHaveCount(0);
   await expect(page.getByTestId('mobile-editor')).toBeVisible();
   await expect(page.locator('.cm-content')).toBeVisible();
+});
+
+test('15. templates: the FAB fills a new note with the folder default and an empty note can apply a template', async ({
+  browser,
+}) => {
+  const TEMPLATE_BODY = 'TEMPLATE-BODY-15';
+
+  // Seed a default template for Projects through the desktop UI.
+  const desktop = await openDevice(browser);
+  const desktopPage = desktop.page;
+  await connect(desktopPage);
+  const desktopWorkspace = desktopPage.getByTestId('note-workspace');
+  const previousNoteId =
+    (await desktopWorkspace.count()) === 0
+      ? ''
+      : ((await desktopWorkspace.getAttribute('data-note-id')) ?? '');
+  await desktopPage.locator('[data-testid="folder-row"][data-folder="Projects"]').click();
+  await desktopPage.getByTestId('new-note-button').click();
+  const desktopEditor = editorContent(desktopPage);
+  await expect(desktopEditor).toBeVisible();
+  const createdNoteId = await waitForWorkspaceNote(desktopPage, previousNoteId);
+  await expect(desktopPage.getByTestId('note-title-input')).toHaveValue(/^Untitled/);
+  // A previous run (or project) may already have a Projects default that filled the new note;
+  // empty it so the template picker offers "+ New template".
+  await desktopEditor.click();
+  await desktopPage.keyboard.press('Control+A');
+  await desktopPage.keyboard.press('Delete');
+  const picker = desktopPage.getByTestId('template-picker');
+  await expect(picker).toBeVisible();
+
+  await picker.getByTestId('template-new').click();
+  await expect(desktopPage.getByTestId('template-badge')).toBeVisible();
+  const templateId = await waitForWorkspaceNote(desktopPage, createdNoteId);
+  await expect(desktopPage.getByTestId('note-title-input')).toHaveValue(/^Untitled/);
+  expect(templateId).not.toBe(createdNoteId);
+  await desktopEditor.click();
+  await desktopPage.keyboard.type(TEMPLATE_BODY);
+  await expect(desktopEditor).toContainText(TEMPLATE_BODY);
+  const defaultToggle = desktopPage.getByTestId('template-default-toggle');
+  await expect(defaultToggle).toHaveAttribute('aria-pressed', 'false');
+  await defaultToggle.click();
+  await expect(defaultToggle).toHaveAttribute('aria-pressed', 'true');
+  await waitForServer(
+    (state) =>
+      state.notes.some(
+        (note) =>
+          note.id === templateId &&
+          note.path.startsWith('Projects/_templates/') &&
+          note.content.includes(TEMPLATE_BODY) &&
+          note.content.includes('default: true'),
+      ) &&
+      state.notes.every(
+        (note) =>
+          note.id === templateId ||
+          !note.path.startsWith('Projects/_templates/') ||
+          !note.content.includes('default: true'),
+      ),
+    20_000,
+    'the seeded Projects default template on the server',
+  );
+
+  // Phone: the FAB in Projects starts the new note with the default template body.
+  const mobile = await openMobileDevice(browser);
+  const page = mobile.page;
+  await connectMobile(page);
+  // The desktop-created note being listed proves the template arrived in the same bootstrap.
+  await expect(rowForId(page, createdNoteId ?? '')).toBeVisible();
+  await page.getByTestId('mobile-scope-row').tap();
+  await expect(page.getByTestId('mobile-browse')).toBeVisible();
+  await page.locator('[data-testid="folder-row"][data-folder="Projects"]').tap();
+  await waitForList(page);
+  await expect(page.getByTestId('mobile-scope-title')).toHaveText('Projects');
+
+  await page.getByTestId('fab-new-note').tap();
+  const editor = page.getByTestId('mobile-editor');
+  await expect(editor).toBeVisible();
+  await expect(page.getByTestId('mobile-title-input')).toBeVisible();
+  const content = page.locator('[data-testid="mobile-editor"] .cm-content');
+  await expect(content).toContainText(TEMPLATE_BODY);
+
+  // Emptying the note offers Apply template… in the overflow sheet.
+  await content.tap();
+  await page.keyboard.press('Control+A');
+  await page.keyboard.press('Delete');
+  await expect(content).not.toContainText(TEMPLATE_BODY);
+  await page.getByTestId('mobile-overflow').tap();
+  await expect(page.getByTestId('sheet-overflow')).toBeVisible();
+  await page.getByTestId('sheet-overflow-template').tap();
+  await expect(page.getByTestId('sheet-templates')).toBeVisible();
+  const templateRow = page.locator(
+    `[data-testid="sheet-template"][data-template-id="${templateId ?? ''}"]`,
+  );
+  await expect(templateRow).toBeVisible();
+  await expect(templateRow).toContainText('Default');
+  await expect(page.getByTestId('sheet-templates-new')).toBeVisible();
+
+  await templateRow.tap();
+  await expect(page.getByTestId('sheet-templates')).toHaveCount(0);
+  await expect(page.getByTestId('sheet-overflow')).toHaveCount(0);
+  await expect(editor).toBeVisible();
+  await expect(content).toContainText(TEMPLATE_BODY);
 });

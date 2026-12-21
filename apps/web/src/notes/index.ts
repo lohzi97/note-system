@@ -19,6 +19,17 @@ export {
   uniquePath,
   withMarkdownExtension,
 } from './paths';
+export {
+  TEMPLATES_DIR,
+  defaultTemplateFor,
+  isDefaultTemplate,
+  isTemplatePath,
+  nextTemplateDefaults,
+  templateBody,
+  templateOwner,
+  templatesDirFor,
+  templatesForFolder,
+} from './templates';
 export { buildFolderTree, trashedNotes, visibleNotes } from './tree';
 export type { FolderNode, NoteFilterOptions } from './tree';
 export {

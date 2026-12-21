@@ -5,6 +5,7 @@ import type { Note, NoteSummary } from '@notes/protocol';
 import type { SyncStatus } from '@notes/sync-engine';
 import { NoteSearchIndex } from '../search';
 import { parseDocument } from './frontmatter';
+import { isTemplatePath, nextTemplateDefaults } from './templates';
 
 export type StoreView = 'notes' | 'trash' | 'settings';
 export type ViewMode = 'edit' | 'split' | 'preview';
@@ -59,6 +60,8 @@ export interface NotesState {
   pendingLocalEdits: number;
   /** Plain-text body previews per note id, derived from the full notes the refresh loads. */
   snippets: Record<string, string>;
+  /** Default template per owner folder, derived from the templates' `default: true` frontmatter. */
+  templateDefaults: Record<string, string>;
   mobileScreen: MobileScreen;
   mobileScope: MobileScope;
   /** Set when the editor was opened by "New note" so it can focus the title once. */
@@ -218,6 +221,8 @@ export function createNotesStore(deps: NotesStoreDeps): NotesStoreApi {
       searchIndex.sync(all);
       const snippets: Record<string, string> = {};
       for (const note of all) snippets[note.id] = noteSnippet(note.content);
+      let templateDefaults: Record<string, string> = {};
+      for (const note of all) templateDefaults = nextTemplateDefaults(templateDefaults, note);
 
       const state = get();
       const pending = state.pendingLocalEdits > 0;
@@ -248,6 +253,7 @@ export function createNotesStore(deps: NotesStoreDeps): NotesStoreApi {
         selectedId,
         selectedNote,
         snippets,
+        templateDefaults,
         searchIds: refreshSelectedSearch(state.searchQuery),
       });
     };
@@ -287,6 +293,7 @@ export function createNotesStore(deps: NotesStoreDeps): NotesStoreApi {
       lastError: null,
       pendingLocalEdits: 0,
       snippets: {},
+      templateDefaults: {},
       mobileScreen: 'list',
       mobileScope: { kind: 'all' },
       mobileFocusTitle: false,
@@ -301,7 +308,9 @@ export function createNotesStore(deps: NotesStoreDeps): NotesStoreApi {
           if (!existing) selectedId = null;
         }
         if (selectedId === null) {
-          const active = get().summaries.filter((summary) => summary.deletedAt === null);
+          const active = get().summaries.filter(
+            (summary) => summary.deletedAt === null && !isTemplatePath(summary.path),
+          );
           active.sort(
             (a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.path.localeCompare(b.path),
           );
@@ -384,6 +393,12 @@ export function createNotesStore(deps: NotesStoreDeps): NotesStoreApi {
             ? { ...state.selectedNote, content, title, updatedAt: now, size }
             : state.selectedNote;
         const { body } = parseDocument(content);
+        const changedNote: Note | null =
+          selected && selected.id === id
+            ? selected
+            : summary
+              ? { ...summary, content, title, updatedAt: now, size }
+              : null;
         searchIndex.update(id, title, body, summary?.path ?? selected?.path ?? '');
         set({
           summaries: updatedSummary
@@ -392,6 +407,7 @@ export function createNotesStore(deps: NotesStoreDeps): NotesStoreApi {
           dirtyIds: state.dirtyIds.includes(id) ? state.dirtyIds : [...state.dirtyIds, id],
           selectedNote: selected,
           snippets: { ...state.snippets, [id]: noteSnippet(content) },
+          templateDefaults: nextTemplateDefaults(state.templateDefaults, changedNote),
           searchIds: refreshSelectedSearch(state.searchQuery),
           pendingLocalEdits: state.pendingLocalEdits + 1,
         });
@@ -421,6 +437,7 @@ export function createNotesStore(deps: NotesStoreDeps): NotesStoreApi {
           dirtyIds: state.dirtyIds.filter((item) => item !== note.id),
           selectedNote: selected,
           snippets: { ...state.snippets, [note.id]: noteSnippet(note.content) },
+          templateDefaults: nextTemplateDefaults(state.templateDefaults, note),
           searchIds: refreshSelectedSearch(state.searchQuery),
         });
       },

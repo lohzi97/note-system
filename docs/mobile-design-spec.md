@@ -71,7 +71,8 @@ List (home) ──tap row──▶ Editor (pushed)
 
 - **No Split, no breadcrumb, no Delete button, no view-mode segment.** Preview toggle swaps the whole body for `MarkdownPreview` (mobile prose: padding 16, 16/26, h1 26/32, h2 21/28, h3 18/26) and hides the dock.
 - Title: tap → inline input (17/22, `bg-control`, 2 px accent underline); Enter/blur commits, Escape reverts; rename errors as 13 px danger captions.
-- Overflow `⋯` sheet (56 px rows): Rename · Move to folder… · Properties (path, created, updated, words) · divider · Delete (danger). Delete uses an **in-app confirm sheet** (never `window.confirm` on mobile) and returns to List.
+- Overflow `⋯` sheet (56 px rows): Rename · Move to folder… · Properties (path, created, updated, words) · History · then, only for an active note, one conditional row — `Apply template…` (`sheet-overflow-template`) on a non-template note whose body is empty (opens the templates sheet), or a `Default template` toggle (`sheet-overflow-default`, `aria-pressed` = `default: true` in the template's frontmatter) on a template note, which writes the flag and keeps the sheet open so the check mark updates in place · divider · Delete (danger). Delete uses an **in-app confirm sheet** (never `window.confirm` on mobile) and returns to List.
+- Templates sheet (`sheet-templates`, title "Templates"): one 56 px row per active template that applies to the open note's folder (its own `_templates` folder first, then ancestors, title-sorted) — `sheet-template` with `data-template-id`, labelled with the template title and detail "Default" for the folder default; tapping a row closes the sheet and copies the template body into the note. With no templates a muted non-interactive 56 px row (`sheet-templates-empty`) reads "No templates for this folder yet.". The last row, `New template` (`sheet-templates-new`), closes the sheet and creates `Untitled.md` in `<folder>/_templates`, which then opens in the editor. None of these rows or sheets autofocus the editor.
 - Dock (edit mode only): B · I · H1 · bullet list · task · Link · Attach · ⋯ More. **More sheet**: H2, H3, Strikethrough, Numbered list, Quote, Inline code, Code block, Math, Mermaid. `aria-pressed` = `bg-accent-soft text-accent-text`.
 - **Never autofocus on opening an existing note** (desktop keeps its behaviour); a newly created note focuses the title, not the body. Editor focuses only on an explicit tap in the content.
 - Back flushes pending edits, then pops.
@@ -144,6 +145,9 @@ Keep every existing `data-testid`; new ones: `mobile-app-bar`, `mobile-list`, `m
 
 > 2026-12-21: criterion 12 scopes the mobile work; the collapsible left sidebar (`#left-sidebar`
 > wrapper + workspace-header toggle, `Ctrl/Cmd+\`) is a deliberate later desktop-only change.
+> The desktop workspace also gained a note-template picker row for empty notes, a Template badge
+> and a Default template toggle on template notes (desktop-only in phase 1; the phone rows and the
+> templates sheet are part of §2.2).
 
 ## 7. Out of scope (v1)
 
@@ -214,3 +218,16 @@ Android emulator evidence (installed with `adb install -r`, existing login prese
 Resolved after M3: system-bar bands and status/navigation icon colours now follow the in-app
 theme through the Android `ThemePlugin.kt` (`plugin:theme|set_dark`, commit `c8978c7`), and
 `MainActivity.kt` pads for IME insets on WebView < 140 with `adjustResize` in the manifest.
+
+**2026-12-21 — note templates (mobile, phase 2).** The phone overflow sheet gained the
+conditional `Apply template…` / `Default template` rows and the `sheet-templates` sheet
+(`sheet-template` + `data-template-id`, `sheet-templates-new`, `sheet-templates-empty`); Browse's
+"All notes" count excludes template notes. Verified with `@notes/web` unit tests (289 tests; phone
+viewport: template rows only for empty non-template / template notes, the default toggle updating
+in place, the FAB default fill, a new template created from the sheet), mobile e2e scenario 15 in
+both mobile projects (a desktop device seeds the Projects default; the phone FAB fills a new note
+with it and an emptied note applies a template), and Pixel 7 screenshots under
+`/tmp/notes-templates-shots/` (overflow sheet with `Apply template…`, templates sheet with two
+rows + `New template`, a template note's overflow with `Default template` pressed/unpressed, the
+empty templates row). Gate: 550 unit tests; e2e desktop 13 · mobile 15 · mobile-small 15 (43
+total; the desktop and mobile projects also pass when run alone).

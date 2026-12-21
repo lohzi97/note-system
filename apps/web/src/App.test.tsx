@@ -16,7 +16,7 @@ import { DexieNoteStore } from './storage/dexie-store';
 import { defaultServerUrl, useSettingsStore } from './settings/settings-store';
 import { useAssetsStore } from './assets/asset-store';
 import { randomUuid } from './notes/ids';
-import { LEFT_SIDEBAR_STORAGE_KEY } from './notes';
+import { LEFT_SIDEBAR_STORAGE_KEY, parseDocument } from './notes';
 import { useUpdaterStore } from './tauri/updater';
 
 vi.mock('./editor/MarkdownEditor', () => ({
@@ -1097,6 +1097,627 @@ describe('App', () => {
     expect(leftSidebar.hasAttribute('hidden')).toBe(false);
   });
 
+  it('seeds a new note in a folder with the default template body', async () => {
+    const templateId = '55555555-5555-4555-8555-555555555555';
+    await store.applyRemote(
+      makeNote({
+        id: templateId,
+        path: 'Projects/_templates/Meeting.md',
+        title: 'Meeting',
+        content:
+          '---\nid: 55555555-5555-4555-8555-555555555555\ntitle: Meeting\ndefault: true\n---\n# Meeting\n\n## Agenda\n',
+        updatedAt: '2026-12-19T09:00:00.000Z',
+      }),
+    );
+    await store.applyRemote(
+      makeNote({
+        id: '66666666-6666-4666-8666-666666666666',
+        path: 'Projects/Existing.md',
+        title: 'Existing',
+        content: '---\ntitle: Existing\n---\nExisting body\n',
+        updatedAt: '2026-12-19T08:00:00.000Z',
+      }),
+    );
+    const engine = await render();
+    await waitFor(
+      () => container.querySelector('[data-testid="folder-row"][data-folder="Projects"]') !== null,
+    );
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="folder-row"][data-folder="Projects"]')
+        ?.click();
+      await flush();
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="new-note-button"]')?.click();
+      await flush();
+    });
+    await waitFor(() => engine.calls.create.length === 1);
+    const created = engine.calls.create[0];
+    expect(created?.path).toBe('Projects/Untitled.md');
+    const content = created?.content ?? '';
+    expect(content).toContain('# Meeting');
+    expect(content).toContain('## Agenda');
+    expect(content).toContain('title: Untitled');
+    expect(content).toContain(`id: ${created?.id ?? ''}`);
+    expect(content).not.toContain('default:');
+  });
+
+  it('seeds a new note with the live body of the selected default template', async () => {
+    const templateId = '55555555-5555-4555-8555-555555555555';
+    await store.applyRemote(
+      makeNote({
+        id: templateId,
+        path: 'Projects/_templates/Meeting.md',
+        title: 'Meeting',
+        content:
+          '---\nid: 55555555-5555-4555-8555-555555555555\ntitle: Meeting\ndefault: true\n---\n# Old body\n',
+        updatedAt: '2026-12-19T09:00:00.000Z',
+      }),
+    );
+    await store.applyRemote(
+      makeNote({
+        id: '66666666-6666-4666-8666-666666666666',
+        path: 'Projects/Existing.md',
+        title: 'Existing',
+        content: '---\ntitle: Existing\n---\nExisting body\n',
+        updatedAt: '2026-12-19T08:00:00.000Z',
+      }),
+    );
+    const staleTemplate = await store.getNote(templateId);
+    if (!staleTemplate) throw new Error('missing template note');
+    const engine = await render();
+    await waitFor(
+      () =>
+        container.querySelector('[data-testid="folder-row"][data-folder="Projects/_templates"]') !==
+        null,
+    );
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>(
+          '[data-testid="folder-row"][data-folder="Projects/_templates"]',
+        )
+        ?.click();
+      await flush();
+    });
+    await waitFor(
+      () =>
+        container.querySelector(
+          '[data-testid="note-item"][data-note-path="Projects/_templates/Meeting.md"]',
+        ) !== null,
+    );
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>(
+          '[data-testid="note-item"][data-note-path="Projects/_templates/Meeting.md"] [data-testid="note-item-select"]',
+        )
+        ?.click();
+      await flush();
+    });
+    await waitFor(
+      () =>
+        container.querySelector('[data-testid="note-workspace"]')?.getAttribute('data-note-id') ===
+        templateId,
+    );
+    const editor = container.querySelector<HTMLTextAreaElement>('[data-testid="editor-mock"]');
+    if (!editor) throw new Error('missing editor');
+    await act(async () => {
+      setInputValue(editor, '# Fresh body\n');
+      await flush();
+    });
+    expect(engine.calls.edit[0]?.id).toBe(templateId);
+    // Simulate the local store lagging behind the in-memory selected note.
+    const getNote = store.getNote.bind(store);
+    vi.spyOn(store, 'getNote').mockImplementation(async (id) =>
+      id === templateId ? staleTemplate : getNote(id),
+    );
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="folder-row"][data-folder="Projects"]')
+        ?.click();
+      await flush();
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="new-note-button"]')?.click();
+      await flush();
+    });
+    await waitFor(() => engine.calls.create.length === 1);
+    const created = engine.calls.create[0];
+    expect(created?.path).toBe('Projects/Untitled.md');
+    const content = created?.content ?? '';
+    expect(content).toContain('# Fresh body');
+    expect(content).not.toContain('# Old body');
+  });
+
+  it('leaves the body empty when the folder has no template', async () => {
+    await store.applyRemote(
+      makeNote({
+        id: '11111111-1111-4111-8111-111111111111',
+        path: 'Notes/Existing.md',
+        title: 'Existing',
+        content: '---\ntitle: Existing\n---\nExisting body\n',
+      }),
+    );
+    const engine = await render();
+    await waitFor(
+      () => container.querySelector('[data-testid="folder-row"][data-folder="Notes"]') !== null,
+    );
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="folder-row"][data-folder="Notes"]')
+        ?.click();
+      await flush();
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="new-note-button"]')?.click();
+      await flush();
+    });
+    await waitFor(() => engine.calls.create.length === 1);
+    expect(engine.calls.create[0]?.path).toBe('Notes/Untitled.md');
+    expect(parseDocument(engine.calls.create[0]?.content ?? '').body).toBe('');
+  });
+
+  it('creates folder placeholder notes without a template body', async () => {
+    await store.applyRemote(
+      makeNote({
+        id: '55555555-5555-4555-8555-555555555555',
+        path: 'Projects/_templates/Meeting.md',
+        title: 'Meeting',
+        content: '---\ntitle: Meeting\ndefault: true\n---\n# Meeting\n',
+        updatedAt: '2026-12-19T09:00:00.000Z',
+      }),
+    );
+    await store.applyRemote(
+      makeNote({
+        id: '11111111-1111-4111-8111-111111111111',
+        path: 'Projects/Existing.md',
+        title: 'Existing',
+        content: '---\ntitle: Existing\n---\nExisting body\n',
+        updatedAt: '2026-12-19T10:00:00.000Z',
+      }),
+    );
+    const engine = await render();
+    await waitFor(
+      () => container.querySelector('[data-testid="folder-row"][data-folder="Projects"]') !== null,
+    );
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="new-folder-button"]')?.click();
+      await flush();
+    });
+    const input = container.querySelector<HTMLInputElement>('[data-testid="new-folder-input"]');
+    if (!input) throw new Error('missing folder input');
+    await act(async () => {
+      setInputValue(input, 'Projects/New');
+      await flush();
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="new-folder-create"]')?.click();
+      await flush();
+    });
+    await waitFor(() => engine.calls.create.length === 1);
+    const created = engine.calls.create[0];
+    expect(created?.path).toBe('Projects/New/Untitled.md');
+    expect(parseDocument(created?.content ?? '').body).toBe('');
+    expect(created?.content ?? '').not.toContain('# Meeting');
+  });
+
+  it('shows the template picker only for empty non-template active notes', async () => {
+    const emptyId = '11111111-1111-4111-8111-111111111111';
+    const fullId = '22222222-2222-4222-8222-222222222222';
+    const templateId = '33333333-3333-4333-8333-333333333333';
+    const trashedId = '44444444-4444-4444-8444-444444444444';
+    await store.applyRemote(
+      makeNote({
+        id: templateId,
+        path: 'Notes/_templates/Meeting.md',
+        title: 'Meeting',
+        content: '---\ntitle: Meeting\n---\n# Meeting\n',
+        updatedAt: '2026-12-19T09:00:00.000Z',
+      }),
+    );
+    await store.applyRemote(
+      makeNote({
+        id: trashedId,
+        path: 'Notes/Gone.md',
+        title: 'Gone',
+        content: '---\ntitle: Gone\n---\n',
+        deletedAt: '2026-12-19T12:30:00.000Z',
+        updatedAt: '2026-12-19T12:30:00.000Z',
+      }),
+    );
+    await store.applyRemote(
+      makeNote({
+        id: fullId,
+        path: 'Notes/Full.md',
+        title: 'Full',
+        content: '---\ntitle: Full\n---\nHas content\n',
+        updatedAt: '2026-12-19T12:00:00.000Z',
+      }),
+    );
+    await store.applyRemote(
+      makeNote({
+        id: emptyId,
+        path: 'Notes/Empty.md',
+        title: 'Empty',
+        content: '---\ntitle: Empty\n---\n',
+        updatedAt: '2026-12-19T13:00:00.000Z',
+      }),
+    );
+    await render();
+    await waitFor(
+      () =>
+        container.querySelector('[data-testid="note-workspace"]')?.getAttribute('data-note-id') ===
+        emptyId,
+    );
+    expect(container.querySelector('[data-testid="template-picker"]')).not.toBeNull();
+    expect(container.querySelectorAll('[data-testid="template-option"]')).toHaveLength(1);
+
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>(
+          '[data-testid="note-item"][data-note-path="Notes/Full.md"] [data-testid="note-item-select"]',
+        )
+        ?.click();
+      await flush();
+    });
+    await waitFor(
+      () =>
+        container.querySelector('[data-testid="note-workspace"]')?.getAttribute('data-note-id') ===
+        fullId,
+    );
+    expect(container.querySelector('[data-testid="template-picker"]')).toBeNull();
+
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>(
+          '[data-testid="folder-row"][data-folder="Notes/_templates"]',
+        )
+        ?.click();
+      await flush();
+    });
+    await waitFor(
+      () =>
+        container.querySelector(
+          '[data-testid="note-item"][data-note-path="Notes/_templates/Meeting.md"]',
+        ) !== null,
+    );
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>(
+          '[data-testid="note-item"][data-note-path="Notes/_templates/Meeting.md"] [data-testid="note-item-select"]',
+        )
+        ?.click();
+      await flush();
+    });
+    await waitFor(
+      () =>
+        container.querySelector('[data-testid="note-workspace"]')?.getAttribute('data-note-id') ===
+        templateId,
+    );
+    expect(container.querySelector('[data-testid="template-picker"]')).toBeNull();
+    expect(container.querySelector('[data-testid="template-badge"]')).not.toBeNull();
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="nav-trash"]')?.click();
+      await flush();
+    });
+    await waitFor(
+      () =>
+        container.querySelector('[data-testid="note-item"][data-note-path="Notes/Gone.md"]') !==
+        null,
+    );
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>(
+          '[data-testid="note-item"][data-note-path="Notes/Gone.md"] [data-testid="note-item-select"]',
+        )
+        ?.click();
+      await flush();
+    });
+    await waitFor(
+      () =>
+        container.querySelector('[data-testid="note-workspace"]')?.getAttribute('data-note-id') ===
+        trashedId,
+    );
+    expect(container.querySelector('[data-testid="template-picker"]')).toBeNull();
+  });
+
+  it('applies a template body to the selected empty note and keeps its frontmatter', async () => {
+    const templateId = '22222222-2222-4222-8222-222222222222';
+    const emptyId = '11111111-1111-4111-8111-111111111111';
+    await store.applyRemote(
+      makeNote({
+        id: templateId,
+        path: 'Notes/_templates/Meeting.md',
+        title: 'Meeting',
+        content:
+          '---\nid: 22222222-2222-4222-8222-222222222222\ntitle: Meeting\ndefault: true\n---\n# Meeting\n\n- Attendees\n',
+        updatedAt: '2026-12-19T09:00:00.000Z',
+      }),
+    );
+    await store.applyRemote(
+      makeNote({
+        id: emptyId,
+        path: 'Notes/Empty.md',
+        title: 'Empty',
+        content: `---\nid: ${emptyId}\ntitle: Empty\ncreated: 2026-12-19T10:00:00.000Z\nupdated: 2026-12-19T10:00:00.000Z\n---\n`,
+        updatedAt: '2026-12-19T10:00:00.000Z',
+      }),
+    );
+    const engine = await render();
+    await waitFor(() => container.querySelector('[data-testid="template-picker"]') !== null);
+    const option = container.querySelector<HTMLButtonElement>('[data-testid="template-option"]');
+    if (!option) throw new Error('missing template option');
+    expect(option.getAttribute('data-template-id')).toBe(templateId);
+    expect(option.textContent).toContain('Meeting');
+    expect(option.textContent).toContain('default');
+
+    await act(async () => {
+      option.click();
+      await flush();
+    });
+    await waitFor(() => engine.calls.edit.length === 1);
+    const edited = engine.calls.edit[0];
+    expect(edited?.id).toBe(emptyId);
+    expect(edited?.content).toContain('# Meeting');
+    expect(edited?.content).toContain('- Attendees');
+    expect(edited?.content).toContain('title: Empty');
+    expect(edited?.content).toContain(`id: ${emptyId}`);
+    expect(edited?.content).not.toContain('default:');
+    const editor = container.querySelector<HTMLTextAreaElement>('[data-testid="editor-mock"]');
+    expect(editor?.value).toBe('# Meeting\n\n- Attendees\n');
+    expect(container.querySelector('[data-testid="template-picker"]')).toBeNull();
+  });
+
+  it('ignores applying a template that was tombstoned after the picker rendered', async () => {
+    const templateId = '22222222-2222-4222-8222-222222222222';
+    const emptyId = '11111111-1111-4111-8111-111111111111';
+    await store.applyRemote(
+      makeNote({
+        id: templateId,
+        path: 'Notes/_templates/Meeting.md',
+        title: 'Meeting',
+        content: '---\ntitle: Meeting\n---\n# Meeting\n\n- Attendees\n',
+        updatedAt: '2026-12-19T09:00:00.000Z',
+      }),
+    );
+    await store.applyRemote(
+      makeNote({
+        id: emptyId,
+        path: 'Notes/Empty.md',
+        title: 'Empty',
+        content: `---\nid: ${emptyId}\ntitle: Empty\n---\n`,
+        updatedAt: '2026-12-19T10:00:00.000Z',
+      }),
+    );
+    const engine = await render();
+    await waitFor(() => container.querySelector('[data-testid="template-picker"]') !== null);
+    const option = container.querySelector<HTMLButtonElement>('[data-testid="template-option"]');
+    if (!option) throw new Error('missing template option');
+    const template = await store.getNote(templateId);
+    if (!template) throw new Error('missing template note');
+    await store.applyRemote({
+      ...template,
+      deletedAt: '2026-12-19T12:00:00.000Z',
+      updatedAt: '2026-12-19T12:00:00.000Z',
+      content: '',
+    });
+
+    await act(async () => {
+      option.click();
+      await flush();
+    });
+    expect(engine.calls.edit).toHaveLength(0);
+    const editor = container.querySelector<HTMLTextAreaElement>('[data-testid="editor-mock"]');
+    expect(editor?.value).toBe('');
+  });
+
+  it('creates a template note in the folder _templates and selects it', async () => {
+    await store.applyRemote(
+      makeNote({
+        id: '11111111-1111-4111-8111-111111111111',
+        path: 'Projects/Empty.md',
+        title: 'Empty',
+        content: '---\ntitle: Empty\n---\n',
+      }),
+    );
+    const engine = await render();
+    await waitFor(() => container.querySelector('[data-testid="template-picker"]') !== null);
+    expect(container.querySelector('[data-testid="template-picker-empty"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="template-option"]')).toBeNull();
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="template-new"]')?.click();
+      await flush();
+    });
+    await waitFor(() => engine.calls.create.length === 1);
+    const created = engine.calls.create[0];
+    expect(created?.path).toBe('Projects/_templates/Untitled.md');
+    expect(parseDocument(created?.content ?? '').body).toBe('');
+    await waitFor(
+      () =>
+        container.querySelector('[data-testid="note-workspace"]')?.getAttribute('data-note-id') ===
+        created?.id,
+    );
+    const titleInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="note-title-input"]',
+    );
+    expect(titleInput?.value).toBe('Untitled');
+    expect(container.querySelector('[data-testid="template-badge"]')?.textContent).toBe('Template');
+    const toggle = container.querySelector<HTMLButtonElement>(
+      '[data-testid="template-default-toggle"]',
+    );
+    expect(toggle?.getAttribute('aria-pressed')).toBe('false');
+    expect(toggle?.getAttribute('title')).toBe('New notes in Projects start with this template');
+    expect(container.querySelector('[data-testid="template-picker"]')).toBeNull();
+  });
+
+  it('toggles the default template flag and moves the default off a previous template in the folder', async () => {
+    const alphaId = '11111111-1111-4111-8111-111111111111';
+    const betaId = '22222222-2222-4222-8222-222222222222';
+    await store.applyRemote(
+      makeNote({
+        id: alphaId,
+        path: 'Projects/_templates/Alpha.md',
+        title: 'Alpha',
+        content: `---\nid: ${alphaId}\ntitle: Alpha\ndefault: true\n---\nAlpha body\n`,
+        updatedAt: '2026-12-19T09:00:00.000Z',
+      }),
+    );
+    await store.applyRemote(
+      makeNote({
+        id: betaId,
+        path: 'Projects/_templates/Beta.md',
+        title: 'Beta',
+        content: `---\nid: ${betaId}\ntitle: Beta\n---\nBeta body\n`,
+        updatedAt: '2026-12-19T09:30:00.000Z',
+      }),
+    );
+    const engine = await render();
+    await waitFor(
+      () =>
+        container.querySelector('[data-testid="folder-row"][data-folder="Projects/_templates"]') !==
+        null,
+    );
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>(
+          '[data-testid="folder-row"][data-folder="Projects/_templates"]',
+        )
+        ?.click();
+      await flush();
+    });
+    await waitFor(
+      () =>
+        container.querySelector(
+          '[data-testid="note-item"][data-note-path="Projects/_templates/Beta.md"]',
+        ) !== null,
+    );
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>(
+          '[data-testid="note-item"][data-note-path="Projects/_templates/Beta.md"] [data-testid="note-item-select"]',
+        )
+        ?.click();
+      await flush();
+    });
+    await waitFor(
+      () =>
+        container.querySelector('[data-testid="note-workspace"]')?.getAttribute('data-note-id') ===
+        betaId,
+    );
+    const toggle = (): HTMLButtonElement | null =>
+      container.querySelector<HTMLButtonElement>('[data-testid="template-default-toggle"]');
+    expect(toggle()?.getAttribute('aria-pressed')).toBe('false');
+    expect(toggle()?.getAttribute('title')).toBe('New notes in Projects start with this template');
+
+    await act(async () => {
+      toggle()?.click();
+      await flush();
+    });
+    await waitFor(() => toggle()?.getAttribute('aria-pressed') === 'true');
+    await waitFor(() => engine.calls.edit.length === 2);
+    const alphaEdit = engine.calls.edit.find((call) => call.id === alphaId);
+    const betaEdit = engine.calls.edit.find((call) => call.id === betaId);
+    expect(betaEdit?.content).toContain('default: true');
+    expect(alphaEdit?.content).not.toContain('default:');
+    expect(alphaEdit?.content).toContain('Alpha body');
+    expect(toggle()?.getAttribute('title')).toBe(
+      'New notes in Projects no longer start with this template',
+    );
+    await act(async () => {
+      await flush();
+    });
+    expect(
+      parseDocument((await store.getNote(alphaId))?.content ?? '').frontmatter.default,
+    ).toBeUndefined();
+    expect(parseDocument((await store.getNote(betaId))?.content ?? '').frontmatter.default).toBe(
+      true,
+    );
+
+    await act(async () => {
+      toggle()?.click();
+      await flush();
+    });
+    await waitFor(() => toggle()?.getAttribute('aria-pressed') === 'false');
+    await waitFor(() => engine.calls.edit.length === 3);
+    await act(async () => {
+      await flush();
+    });
+    const betaFinal = parseDocument((await store.getNote(betaId))?.content ?? '');
+    expect(betaFinal.frontmatter.default).toBeUndefined();
+    expect(betaFinal.body).toBe('Beta body\n');
+  });
+
+  it('inherits templates and the default from an ancestor folder', async () => {
+    const templateId = '22222222-2222-4222-8222-222222222222';
+    await store.applyRemote(
+      makeNote({
+        id: templateId,
+        path: 'Projects/_templates/Meeting.md',
+        title: 'Meeting',
+        content: '---\ntitle: Meeting\ndefault: true\n---\n# Meeting body\n',
+        updatedAt: '2026-12-19T09:00:00.000Z',
+      }),
+    );
+    await store.applyRemote(
+      makeNote({
+        id: '11111111-1111-4111-8111-111111111111',
+        path: 'Projects/Sub/Note.md',
+        title: 'Note',
+        content: '---\ntitle: Note\n---\n',
+        updatedAt: '2026-12-19T10:00:00.000Z',
+      }),
+    );
+    const engine = await render();
+    await waitFor(
+      () =>
+        container.querySelector('[data-testid="folder-row"][data-folder="Projects/Sub"]') !== null,
+    );
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="folder-row"][data-folder="Projects/Sub"]')
+        ?.click();
+      await flush();
+    });
+    await waitFor(
+      () =>
+        container.querySelector(
+          '[data-testid="note-item"][data-note-path="Projects/Sub/Note.md"]',
+        ) !== null,
+    );
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>(
+          '[data-testid="note-item"][data-note-path="Projects/Sub/Note.md"] [data-testid="note-item-select"]',
+        )
+        ?.click();
+      await flush();
+    });
+    await waitFor(() => container.querySelector('[data-testid="template-picker"]') !== null);
+    const option = container.querySelector<HTMLButtonElement>('[data-testid="template-option"]');
+    if (!option) throw new Error('missing inherited template option');
+    expect(option.getAttribute('data-template-id')).toBe(templateId);
+    expect(option.textContent).toContain('Meeting');
+    expect(option.textContent).toContain('default');
+
+    await act(async () => {
+      option.click();
+      await flush();
+    });
+    await waitFor(() => engine.calls.edit.length === 1);
+    expect(engine.calls.edit[0]?.content).toContain('# Meeting body');
+    const editor = container.querySelector<HTMLTextAreaElement>('[data-testid="editor-mock"]');
+    expect(editor?.value).toBe('# Meeting body\n');
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="new-note-button"]')?.click();
+      await flush();
+    });
+    await waitFor(() => engine.calls.create.length === 1);
+    expect(engine.calls.create[0]?.path).toBe('Projects/Sub/Untitled.md');
+    expect(engine.calls.create[0]?.content ?? '').toContain('# Meeting body');
+  });
+
   describe('on a phone viewport', () => {
     beforeEach(() => {
       mockMatchMedia(true);
@@ -1397,6 +2018,312 @@ describe('App', () => {
         () => container.querySelectorAll('[data-testid="mobile-row-select"]').length === 0,
       );
       expect(document.querySelector('[data-testid="sheet-row-actions"]')).toBeNull();
+    });
+
+    // --- Note templates on the phone (overflow rows + templates sheet) ---
+
+    const sheetEl = <T extends HTMLElement>(testId: string): T | null =>
+      document.querySelector<T>(`[data-testid="${testId}"]`);
+    const sheetEls = <T extends HTMLElement>(testId: string): T[] =>
+      Array.from(document.querySelectorAll<T>(`[data-testid="${testId}"]`));
+    const tapEl = async (element: HTMLElement | null): Promise<void> => {
+      if (!element) throw new Error('missing element');
+      await act(async () => {
+        element.click();
+        await flush();
+      });
+    };
+    const openListNote = async (notePath: string): Promise<void> => {
+      const row = (): HTMLButtonElement | null =>
+        container.querySelector<HTMLButtonElement>(
+          `li[data-note-path="${notePath}"] [data-testid="mobile-row-select"]`,
+        );
+      await waitFor(() => row() !== null);
+      await tapEl(row());
+      await waitFor(() => container.querySelector('[data-testid="mobile-editor"]') !== null);
+    };
+    const openFolderScope = async (folder: string): Promise<void> => {
+      await tapEl(container.querySelector<HTMLButtonElement>('[data-testid="mobile-scope-row"]'));
+      await waitFor(() => container.querySelector('[data-testid="mobile-browse"]') !== null);
+      await tapEl(
+        container.querySelector<HTMLButtonElement>(
+          `[data-testid="folder-row"][data-folder="${folder}"]`,
+        ),
+      );
+      await waitFor(
+        () =>
+          container.querySelector('[data-testid="mobile-browse"]') === null &&
+          container.querySelector('[data-testid="mobile-scope-title"]')?.textContent ===
+            folder.split('/').pop(),
+      );
+    };
+    const openOverflow = async (): Promise<void> => {
+      await tapEl(container.querySelector<HTMLButtonElement>('[data-testid="mobile-overflow"]'));
+      await waitFor(() => sheetEl('sheet-overflow') !== null);
+    };
+
+    it('applies a template to an empty note from the overflow sheet', async () => {
+      const emptyId = '11111111-1111-4111-8111-111111111111';
+      const meetingId = '22222222-2222-4222-8222-222222222222';
+      const weeklyId = '33333333-3333-4333-8333-333333333333';
+      await store.applyRemote(
+        makeNote({
+          id: meetingId,
+          path: 'Projects/_templates/Meeting.md',
+          title: 'Meeting',
+          content: `---\nid: ${meetingId}\ntitle: Meeting\ndefault: true\n---\n# Meeting\n\n- Attendees\n`,
+          updatedAt: '2026-12-19T09:00:00.000Z',
+        }),
+      );
+      await store.applyRemote(
+        makeNote({
+          id: weeklyId,
+          path: 'Projects/_templates/Weekly.md',
+          title: 'Weekly',
+          content: `---\nid: ${weeklyId}\ntitle: Weekly\n---\n# Weekly\n\n- Wins\n`,
+          updatedAt: '2026-12-19T09:30:00.000Z',
+        }),
+      );
+      await store.applyRemote(
+        makeNote({
+          id: emptyId,
+          path: 'Projects/Empty.md',
+          title: 'Empty',
+          content: `---\nid: ${emptyId}\ntitle: Empty\n---\n`,
+          updatedAt: '2026-12-19T10:00:00.000Z',
+        }),
+      );
+      const engine = await render();
+      await waitFor(
+        () => container.querySelectorAll('[data-testid="mobile-row-select"]').length === 1,
+      );
+      // Templates stay hidden from the list; only the empty non-template note is listed.
+      expect(
+        container
+          .querySelector('[data-testid="mobile-row-select"]')
+          ?.closest('li')
+          ?.getAttribute('data-note-path'),
+      ).toBe('Projects/Empty.md');
+      await openListNote('Projects/Empty.md');
+      await waitFor(() => container.querySelector('[data-testid="editor-mock"]') !== null);
+      expect(
+        container.querySelector<HTMLTextAreaElement>('[data-testid="editor-mock"]')?.value,
+      ).toBe('');
+      await openOverflow();
+      const applyRow = sheetEl<HTMLButtonElement>('sheet-overflow-template');
+      expect(applyRow?.textContent).toContain('Apply template');
+      await tapEl(applyRow);
+      await waitFor(() => sheetEl('sheet-templates') !== null);
+      expect(sheetEl('sheet-overflow')).toBeNull();
+      const rows = sheetEls<HTMLButtonElement>('sheet-template');
+      expect(rows.map((row) => row.getAttribute('data-template-id'))).toEqual([
+        meetingId,
+        weeklyId,
+      ]);
+      expect(rows[0]?.textContent).toContain('Meeting');
+      expect(rows[0]?.textContent).toContain('Default');
+      expect(rows[1]?.textContent).toContain('Weekly');
+      expect(rows[1]?.textContent).not.toContain('Default');
+      expect(sheetEl('sheet-templates-new')?.textContent).toContain('New template');
+      await tapEl(rows[1] ?? null);
+      await waitFor(() => engine.calls.edit.length === 1);
+      const edited = engine.calls.edit[0];
+      expect(edited?.id).toBe(emptyId);
+      expect(edited?.content).toContain('# Weekly');
+      expect(edited?.content).toContain('- Wins');
+      expect(edited?.content).toContain('title: Empty');
+      expect(edited?.content).not.toContain('default:');
+      await waitFor(
+        () =>
+          sheetEl('sheet-templates') === null &&
+          sheetEl('sheet-overflow') === null &&
+          container.querySelector<HTMLTextAreaElement>('[data-testid="editor-mock"]')?.value ===
+            '# Weekly\n\n- Wins\n',
+      );
+      expect(
+        container.querySelector<HTMLTextAreaElement>('[data-testid="editor-mock"]')?.value,
+      ).toBe('# Weekly\n\n- Wins\n');
+
+      // Browse's "All notes" count ignores the two template notes.
+      await tapEl(container.querySelector<HTMLButtonElement>('[data-testid="mobile-back"]'));
+      await waitFor(() => container.querySelector('[data-testid="mobile-editor"]') === null);
+      await tapEl(container.querySelector<HTMLButtonElement>('[data-testid="mobile-scope-row"]'));
+      await waitFor(() => container.querySelector('[data-testid="mobile-browse"]') !== null);
+      const allNotesRow = container.querySelector('[data-testid="browse-all-notes"]');
+      expect(allNotesRow?.textContent?.replace(/\s+/g, ' ').trim()).toBe('All notes1');
+    });
+
+    it('offers Apply template only for empty active non-template notes', async () => {
+      const fullId = '11111111-1111-4111-8111-111111111111';
+      const templateId = '22222222-2222-4222-8222-222222222222';
+      await store.applyRemote(
+        makeNote({
+          id: templateId,
+          path: 'Projects/_templates/Meeting.md',
+          title: 'Meeting',
+          content: `---\nid: ${templateId}\ntitle: Meeting\n---\n# Meeting\n`,
+          updatedAt: '2026-12-19T09:00:00.000Z',
+        }),
+      );
+      await store.applyRemote(
+        makeNote({
+          id: fullId,
+          path: 'Projects/Full.md',
+          title: 'Full',
+          content: `---\nid: ${fullId}\ntitle: Full\n---\nHas content\n`,
+          updatedAt: '2026-12-19T10:00:00.000Z',
+        }),
+      );
+      await render();
+      await openListNote('Projects/Full.md');
+      await openOverflow();
+      expect(sheetEl('sheet-overflow-template')).toBeNull();
+      expect(sheetEl('sheet-overflow-default')).toBeNull();
+      expect(sheetEl('sheet-overflow-rename')).not.toBeNull();
+
+      await tapEl(sheetEl('sheet-overflow-scrim'));
+      await waitFor(() => sheetEl('sheet-overflow') === null);
+      await tapEl(container.querySelector<HTMLButtonElement>('[data-testid="mobile-back"]'));
+      await waitFor(() => container.querySelector('[data-testid="mobile-editor"]') === null);
+
+      await openFolderScope('Projects/_templates');
+      await openListNote('Projects/_templates/Meeting.md');
+      await openOverflow();
+      expect(sheetEl('sheet-overflow-template')).toBeNull();
+      const toggle = sheetEl<HTMLButtonElement>('sheet-overflow-default');
+      expect(toggle?.textContent).toContain('Default template');
+      expect(toggle?.getAttribute('aria-pressed')).toBe('false');
+      expect(sheetEl('sheet-overflow-delete')).not.toBeNull();
+    });
+
+    it('toggles the default template from the overflow sheet without closing it', async () => {
+      const meetingId = '11111111-1111-4111-8111-111111111111';
+      const weeklyId = '22222222-2222-4222-8222-222222222222';
+      await store.applyRemote(
+        makeNote({
+          id: weeklyId,
+          path: 'Projects/_templates/Weekly.md',
+          title: 'Weekly',
+          content: `---\nid: ${weeklyId}\ntitle: Weekly\ndefault: true\n---\nWeekly body\n`,
+          updatedAt: '2026-12-19T09:00:00.000Z',
+        }),
+      );
+      await store.applyRemote(
+        makeNote({
+          id: meetingId,
+          path: 'Projects/_templates/Meeting.md',
+          title: 'Meeting',
+          content: `---\nid: ${meetingId}\ntitle: Meeting\n---\nMeeting body\n`,
+          updatedAt: '2026-12-19T09:30:00.000Z',
+        }),
+      );
+      const engine = await render();
+      await openFolderScope('Projects/_templates');
+      await openListNote('Projects/_templates/Meeting.md');
+      await openOverflow();
+      const toggle = (): HTMLButtonElement | null =>
+        sheetEl<HTMLButtonElement>('sheet-overflow-default');
+      expect(toggle()?.getAttribute('aria-pressed')).toBe('false');
+
+      await tapEl(toggle());
+      await waitFor(() => toggle()?.getAttribute('aria-pressed') === 'true');
+      await waitFor(() => engine.calls.edit.length === 2);
+      // The sheet stays open so the check mark and aria-pressed update in place.
+      expect(sheetEl('sheet-overflow')).not.toBeNull();
+      expect(sheetEl('sheet-overflow-default')?.getAttribute('aria-pressed')).toBe('true');
+      const meetingEdit = engine.calls.edit.find((call) => call.id === meetingId);
+      const weeklyEdit = engine.calls.edit.find((call) => call.id === weeklyId);
+      expect(meetingEdit?.content).toContain('default: true');
+      expect(meetingEdit?.content).toContain('Meeting body');
+      expect(weeklyEdit?.content).not.toContain('default:');
+      expect(weeklyEdit?.content).toContain('Weekly body');
+      await act(async () => {
+        await flush();
+      });
+      expect(
+        parseDocument((await store.getNote(meetingId))?.content ?? '').frontmatter.default,
+      ).toBe(true);
+      expect(
+        parseDocument((await store.getNote(weeklyId))?.content ?? '').frontmatter.default,
+      ).toBeUndefined();
+
+      await tapEl(toggle());
+      await waitFor(() => toggle()?.getAttribute('aria-pressed') === 'false');
+      await waitFor(() => engine.calls.edit.length === 3);
+      expect(sheetEl('sheet-overflow')).not.toBeNull();
+      expect(engine.calls.edit[2]?.id).toBe(meetingId);
+      expect(engine.calls.edit[2]?.content).not.toContain('default:');
+      expect(engine.calls.edit[2]?.content).toContain('Meeting body');
+    });
+
+    it('fills a new note created from the FAB with the folder default template body', async () => {
+      const templateId = '55555555-5555-4555-8555-555555555555';
+      await store.applyRemote(
+        makeNote({
+          id: templateId,
+          path: 'Projects/_templates/Meeting.md',
+          title: 'Meeting',
+          content: `---\nid: ${templateId}\ntitle: Meeting\ndefault: true\n---\n# Meeting\n\n## Agenda\n`,
+          updatedAt: '2026-12-19T09:00:00.000Z',
+        }),
+      );
+      await store.applyRemote(
+        makeNote({
+          id: '66666666-6666-4666-8666-666666666666',
+          path: 'Projects/Existing.md',
+          title: 'Existing',
+          content: '---\ntitle: Existing\n---\nExisting body\n',
+          updatedAt: '2026-12-19T08:00:00.000Z',
+        }),
+      );
+      const engine = await render();
+      await openFolderScope('Projects');
+      await tapEl(container.querySelector<HTMLButtonElement>('[data-testid="fab-new-note"]'));
+      await waitFor(() => engine.calls.create.length === 1);
+      const created = engine.calls.create[0];
+      expect(created?.path).toBe('Projects/Untitled.md');
+      expect(created?.content).toContain('# Meeting');
+      expect(created?.content).toContain('## Agenda');
+      expect(created?.content).toContain('title: Untitled');
+      expect(created?.content).not.toContain('default:');
+      await waitFor(() => container.querySelector('[data-testid="mobile-editor"]') !== null);
+    });
+
+    it('shows the empty templates row and creates a new template from the sheet', async () => {
+      await store.applyRemote(
+        makeNote({
+          id: '11111111-1111-4111-8111-111111111111',
+          path: 'Inbox/Note.md',
+          title: 'Note',
+          content: '---\nid: 11111111-1111-4111-8111-111111111111\ntitle: Note\n---\n',
+          updatedAt: '2026-12-19T10:00:00.000Z',
+        }),
+      );
+      const engine = await render();
+      await openListNote('Inbox/Note.md');
+      await openOverflow();
+      await tapEl(sheetEl('sheet-overflow-template'));
+      await waitFor(() => sheetEl('sheet-templates') !== null);
+      expect(sheetEl('sheet-templates-empty')?.textContent).toBe(
+        'No templates for this folder yet.',
+      );
+      expect(sheetEls('sheet-template')).toHaveLength(0);
+      expect(sheetEl('sheet-templates-new')?.textContent).toContain('New template');
+
+      await tapEl(sheetEl('sheet-templates-new'));
+      await waitFor(() => engine.calls.create.length === 1);
+      const created = engine.calls.create[0];
+      expect(created?.path).toBe('Inbox/_templates/Untitled.md');
+      expect(parseDocument(created?.content ?? '').body).toBe('');
+      await waitFor(
+        () =>
+          sheetEl('sheet-templates') === null &&
+          container.querySelector('[data-testid="mobile-editor"]')?.getAttribute('data-note-id') ===
+            created?.id,
+      );
+      expect(
+        container.querySelector('[data-testid="mobile-editor"]')?.getAttribute('data-note-id'),
+      ).toBe(created?.id);
     });
   });
 });
